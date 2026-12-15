@@ -18,6 +18,9 @@ import java.io.ByteArrayOutputStream
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // 主人手机上 Flutter 的自动注册整个失效（见 PluginBootstrap 注释）。
+        // 这里一个个手动挂，失败也照样往下走。
+        PluginBootstrap.ensure(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/clipboard")
             .setMethodCallHandler { call, result ->
                 if (call.method != "image") {
@@ -40,7 +43,7 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 try {
-                    result.success(machineFacts())
+                    result.success(machineFacts(flutterEngine))
                 } catch (e: Exception) {
                     result.error("diag", e.message, null)
                 }
@@ -54,7 +57,7 @@ class MainActivity : FlutterActivity() {
      * 老 NDK 编出来的 .so 在这种机器上 dlopen 会直接失败，
      * 表现就是语音、超分、本机模型全都不工作。
      */
-    private fun machineFacts(): Map<String, Any?> {
+    private fun machineFacts(engine: FlutterEngine): Map<String, Any?> {
         val facts = HashMap<String, Any?>()
         facts["机型"] = "${Build.MANUFACTURER} ${Build.MODEL}"
         facts["系统"] = "Android ${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）"
@@ -85,6 +88,15 @@ class MainActivity : FlutterActivity() {
             facts["录音权限"] = if (granted) "已授权" else "没授权"
         } catch (e: Throwable) {
             facts["录音权限"] = "查不到：${e.message}"
+        }
+
+        // 插件到底挂上了几个：这是"通道全不通"最直接的一条证据。
+        try {
+            PluginBootstrap.summary(engine).forEachIndexed { i, line ->
+                facts["插件" + (if (i == 0) "" else "_$i")] = line
+            }
+        } catch (e: Throwable) {
+            facts["插件"] = "查不到：${e.message}"
         }
         return facts
     }

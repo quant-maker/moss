@@ -32,6 +32,21 @@ void main() {
         <String>['系统查询失败：MissingPluginException']);
   });
 
+  test('插件行原样上屏，方便判断通道全不通', () {
+    final List<String> lines = factLines(<String, Object?>{
+      '机型': 'OPPO PLJ110',
+      '插件': '插件数：0',
+      '插件_1': '插件：一个都没有',
+      '插件_2': '挂不上：RecordPlugin：IllegalStateException: x',
+    });
+    expect(lines, <String>[
+      '机型：OPPO PLJ110',
+      '插件数：0',
+      '插件：一个都没有',
+      '挂不上：RecordPlugin：IllegalStateException: x',
+    ]);
+  });
+
   test('16 KB 内存页认得出来', () {
     expect(isLargePage(<String, Object?>{'页面大小': '16384 字节（16 KB）'}), isTrue);
     expect(isLargePage(<String, Object?>{'页面大小': '4096 字节（4 KB）'}), isFalse);

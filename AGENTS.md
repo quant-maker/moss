@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 670 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 671 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -187,6 +187,27 @@ docs/memory-design.md  记忆系统的设计文档
 - `load()`：文件优先，文件空/不存在才回 prefs，读到就搬进文件（老用户迁移）。
 - 设置页「会话」区两个入口：「找回上一段对话」（`settings-restore-chat`，
   把上次「存档并清空」的那段合并回来）和「对话存在哪」（`settings-history-where`）。
+
+### 插件必须自己挂（v0.79.2）
+
+主人手机上（OPPO PLJ110 / Android 17 / SDK 37）2026-12-15 的体检结论：
+**所有插件通道全灭**（SharedPreferences、path_provider、record、flutter_tts、
+webview 都是 `channel-error` / `MissingPluginException`），
+而 `dlopen` 的 native 库（sherpa、onnxruntime）都能加载，我们自己写的
+`moss/clipboard`、`moss/diag` 也通。→ 插件注册整个没发生。
+
+- Flutter 的自动注册是**反射**调的，异常它自己吞掉只 `Log.e`：
+  注册过程里只要有一个插件抛，后面的全都不挂，界面看起来毫无异常。
+  这就是"设置存不住 / 历史丢失 / 作品打不开 / 语音和电话没反应"的同一个源头。
+- 现在 `PluginBootstrap.ensure(engine)`（`android/.../PluginBootstrap.kt`）
+  在 `configureFlutterEngine` 里**逐个反射挂**，每个自己 try/catch，
+  坏的跳过、记原因，其余照常。**加新插件时要把类名加进 `pluginClasses`**
+  （名字来源：`.flutter-plugins-dependencies` + 各插件 pubspec 的
+  `flutter.plugin.platforms.android.package/pluginClass`）。
+- 体检单会显示「插件数：N」「插件：A, B…」「自己挂的结果：成功 N 失败 M」
+  和每一条「挂不上：…」。**通道类问题先看这几行。**
+- 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
+  第一步不是改功能，是看插件挂没挂上。
 
 ### 这台机器能干什么（v0.79.1）
 

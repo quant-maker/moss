@@ -62,6 +62,11 @@ List<String> factLines(Map<String, Object?> facts) {
   put('页面大小', '内存页面大小');
   put('WebView', 'WebView');
   put('录音权限', '录音权限');
+  // 插件那几行原样抄过来：它们是"通道全不通"最直接的证据。
+  for (final MapEntry<String, Object?> e in facts.entries) {
+    if (e.key.startsWith('插件') && e.value != null) out.add('${e.value}');
+  }
+
   final Object? err = facts['错误'];
   if (err != null) out.add('系统查询失败：$err');
   return out;
