@@ -86,6 +86,18 @@ android {
 
     buildTypes {
         release {
+            // **别打开这两个开关。** Flutter 的插件注册是按类名反射找的：
+            // 一旦 R8 压缩/重命名把插件类弄掉，注册会静默失败（异常被吞掉），
+            // 表现就是所有插件通道全灭——prefs / 录音 / 朗读 / WebView 全不可用，
+            // 而 native 库照常（语音库、onnx 都能加载）。2026-12-15 主人手机上
+            // 就是这个现象，查了很久才发现是打包阶段把插件弄没了。
+            // 安装包主要体积在 flutter_assets 和 .so 上，关掉这两个几乎不涨体积。
+            isMinifyEnabled = false
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = if (file("../keystore/moss-release.jks").exists()) {
                 signingConfigs.getByName("moss")
             } else {

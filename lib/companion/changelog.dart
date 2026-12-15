@@ -8,12 +8,21 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.79.3';
+const String kMossVersion = '0.79.4';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
   (
-    version: '0.79.3',
+    version: '0.79.4',
+    note: '找到真凶了：不是你的手机，是安装包。打包时那一步"瘦身"会把插件顺手抹掉，'
+        '而插件是靠名字被找出来的——名字没了，它就不吭声地跳过，一个都不装。'
+        '所以系统存储、录音、朗读、WebView 全不通，语音和电话没反应，'
+        '作品也打不开；而语音库、onnx 这些不靠插件的反倒好好的。'
+        '这一版把瘦身关掉了，插件类的名字也用规则保住，装完这些通道应该一起回来。'
+        '体检单里会写「插件数：N」，N 不再是 0 就说明通了。',
+  ),
+  (
+    version: '0.79.4',
     note: '体检单把病因指出来了：你这台机器上，插件的通道**一个都没通**——'
         '系统存储、临时目录、录音、朗读、WebView 全是 channel-error，'
         '可 native 库（语音、onnx）都能加载。也就是说软件本身没坏，'

@@ -188,6 +188,29 @@ docs/memory-design.md  记忆系统的设计文档
 - 设置页「会话」区两个入口：「找回上一段对话」（`settings-restore-chat`，
   把上次「存档并清空」的那段合并回来）和「对话存在哪」（`settings-history-where`）。
 
+### 打包时不许动插件（v0.79.4，真凶在这）
+
+0.79.1 的体检单已经证明：**所有插件通道全灭、native 库正常**。
+0.79.3 加了手动挂载也没用——因为查 APK 发现插件类在 dex 里
+**连类名都搜不到**（`Lio/flutter/plugins/sharedpreferences/SharedPreferencesPlugin;`
+命中 0），而 `Lapp/moss/moss/MainActivity;` 和
+`Lio/flutter/plugins/GeneratedPluginRegistrant;` 都还在。
+→ **release 那一步的 R8 压缩/重命名把插件类处理掉了。**
+
+- Flutter 的插件注册是**按类名反射**的（`Class.forName` + `newInstance`），
+  异常被它吞掉只 `Log.e`。类被改名/删掉 → 一个插件都不挂，界面毫无异常。
+  这就是设置存不住 / 历史丢失 / 作品打不开 / 语音和电话没反应的同一个源头。
+- 现在 `android/app/build.gradle.kts` 的 release 里**显式关掉**
+  `isMinifyEnabled` / `isShrinkResources`，并把 `android/app/proguard-rules.pro`
+  （keep 住 `GeneratedPluginRegistrant`、所有 `FlutterPlugin` 实现、各插件包）
+  挂上去，双保险。**别再把这两个开关打开**：安装包体积主要来自
+  flutter_assets 和 .so，关掉几乎不涨。
+- `PluginBootstrap`（`android/.../PluginBootstrap.kt`）保留：即使将来又有人
+  打开压缩，它也能在体检单里报出「插件数 / 挂不上：…」，不至于再瞎猜。
+- 验包时必须查 dex：`Lio/flutter/plugins/<包>/<插件类>;` 命中数和
+  `插件数：` 字符串（`tmp/dex_check3.py`、`tmp/apk_verify_0794.py`）。
+  **只查 libapp.so 不够**——插件是 Java 侧的东西。
+
 ### 插件必须自己挂（v0.79.3）
 
 主人手机上（OPPO PLJ110 / Android 17 / SDK 37）2026-12-15 的体检结论：
