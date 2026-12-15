@@ -80,6 +80,7 @@ import 'memory/export.dart';
 import 'memory/galaxy_page.dart';
 import 'memory/health_page.dart';
 import 'memory/store.dart';
+import 'memory/time_hints.dart';
 import 'ui/attachments.dart';
 import 'ui/avatar_mark.dart';
 import 'ui/call_banner.dart';
@@ -1273,6 +1274,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   /// 前几天的事（带「昨天/前天」），别只记得今天。
   String _memoryIndex = '';
+
+  /// 每轮按主人这句话自动捞出"远处的旧事"（不靠模型自己记得调 recall）。
+  String _recallLine = '';
+
+  /// 记忆的覆盖范围：「从 2023-04 到 2026-12，共 N 条」。
+  /// 他得知道自己能记多久，才不会一问到三年前就答「没有记录」。
+  String _memorySpanLine = '';
 
   /// 他自己定的定时任务（到点往对话里说一句）。
   List<ScheduleItem> _schedules = const <ScheduleItem>[];
@@ -3184,10 +3192,15 @@ String _workFailReason = '';
       _proactiveContext(s),
       if (_skills.promptLine().isNotEmpty) _skills.promptLine(),
       if (_usage.promptLine.isNotEmpty) _usage.promptLine,
+      '主人问「还记得吗，三年前……」这种远处的事：先看下面「记得的事」那一段和记忆里的条目，'
+          '有就具体说——哪年哪月、当时什么细节；一条都对不上就直说记不得。'
+          '也别把三年前的事说成上周的，别把两天前的事说成很久以前；日期以条目上写的为准。',
       '下面的对话记录可能跨越好几天，注意日期。'
           '如果对方问起以前聊过的事，先看记录和记忆；确实没有就直说没印象，不要编。'
           '也不许替"没有记录"编一个理由——「前阵子整理记忆清空了」这种话是编的，'
           '他不知道你为什么空着，你也不知道：说记不得、或者直接问他，别编故事。',
+      if (s.memoryEnabled) _memorySpanLine,
+      if (s.memoryEnabled) _recallLine,
       if (s.memoryEnabled) _factsPrompt,
       if (s.memoryEnabled) _digest,
       if (s.memoryEnabled) _memoryIndex,
@@ -3414,6 +3427,9 @@ String _workFailReason = '';
     final s = _settings!;
     final target = _messages.last;
     _afterthoughtUsedForTurn = false;
+    // 先把"主人这句话在很久以前是不是聊过"捞出来，再拼提示词。
+    // 这一步不能指望模型自己去调 recall：它不觉得自己需要，就不会查。
+    _recallLine = await _autoRecall(s);
     final convo = <Map<String, dynamic>>[
       {'role': 'system', 'content': _systemPrompt(s)},
       ...(() {
@@ -6165,6 +6181,11 @@ String _workFailReason = '';
       final index = datedMemory(<MemoryItem>[
         for (final row in past) (at: row.at, text: row.text),
       ]);
+      final span = await store.span();
+      final String spanLine = span.count == 0
+          ? ''
+          : '你记得的事覆盖 ${_ymd(span.first)} 到 ${_ymd(span.last)}，一共 ${span.count} 条。'
+              '问到这个范围以外的事，就直说记不得——别编，也别说"没有记录"这种把自己当数据库的话。';
       if (!mounted) return;
       setState(() {
         _factsPrompt = prompt;
@@ -6172,6 +6193,7 @@ String _workFailReason = '';
         _digest = digest;
         _timeline = timeline;
         _memoryIndex = index;
+        _memorySpanLine = spanLine;
       });
     } catch (e) {
       debugPrint('[moss] memory reload FAILED: $e');
@@ -6398,13 +6420,99 @@ String _workFailReason = '';
     }
   }
 
+  static const int _recallCacheMax = 32;
+  final Map<String, String> _recallCache = <String, String>{};
+
+  static String _ymd(DateTime? t) {
+    if (t == null) return '（很早以前）';
+    final String m = t.month < 10 ? '0${t.month}' : '${t.month}';
+    final String d = t.day < 10 ? '0${t.day}' : '${t.day}';
+    return '${t.year}-$m-$d';
+  }
+
+  static String _clipText(String text, int max) {
+    final one = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return one.length > max ? '${one.substring(0, max)}…' : one;
+  }
+
+  /// 每轮自动召回：把主人这句话里的**时间**和**名词**拆出来查一遍记忆库。
+  ///
+  /// 以前只有 `recall` 工具，模型不问就不查；他一句「你还记得吗？三年前…」
+  /// 得不到任何旧记录，只能答「我记不得」——记忆库明明有。
+  Future<String> _autoRecall(Settings s) async {
+    final store = _store;
+    if (store == null || !s.memoryEnabled) return '';
+    String text = '';
+    for (final Message m in _messages.reversed) {
+      if (m.role == 'user' && m.content.trim().isNotEmpty) {
+        text = m.content.trim();
+        break;
+      }
+    }
+    if (text.length < 2) return '';
+    final TimeWindow? window = parseTimeWindow(text, DateTime.now());
+    final List<String> words = contentWords(text);
+    if (window == null && words.isEmpty) return '';
+    final String key = '${window?.label ?? '-'}|${words.join(',')}';
+    final String? cached = _recallCache.remove(key);
+    if (cached != null) {
+      _recallCache[key] = cached;
+      return cached;
+    }
+    String line = '';
+    try {
+      final String query = words.isEmpty ? text : words.join(' ');
+      final List<double> vector = await _embedQuery(s, query);
+      final hits = await store.search(
+        vector: vector,
+        keywords: words.isEmpty ? null : words,
+        atFrom: window?.from,
+        atTo: window?.to,
+        k: 3,
+        threshold: window != null ? 0.25 : 0.42,
+      );
+      if (hits.isEmpty) {
+        line = window == null
+            ? ''
+            : '「${window.label}」那段时间：记忆里翻不到任何记录。别编，直说记不得。';
+      } else {
+        final String head = window == null ? '可能相关的旧事' : '${window.label}记得的事';
+        final rows = hits
+            .map((e) => '- ${_ymd(DateTime.fromMillisecondsSinceEpoch(e.at))}：'
+                '${_clipText(e.body, 120)}')
+            .join('\n');
+        line = '【$head】\n$rows';
+      }
+    } catch (e) {
+      debugPrint('[moss] 自动召回失败（不影响这轮对话）：$e');
+      return '';
+    }
+    _recallCache[key] = line;
+    if (_recallCache.length > _recallCacheMax) {
+      _recallCache.remove(_recallCache.keys.first);
+    }
+    return line;
+  }
+
   Future<String> _recall(String query) async {
     final s = _settings;
     final store = _store;
     if (s == null || store == null) return '还没有设置，无法检索';
     final vector = await _embedQuery(s, query);
-    final hits = await store.search(vector: vector, keyword: query, k: 3);
-    if (hits.isEmpty) return '没有找到相关的旧记录';
+    final TimeWindow? window = parseTimeWindow(query, DateTime.now());
+    final List<String> words = contentWords(query);
+    final hits = await store.search(
+      vector: vector,
+      keyword: query,
+      keywords: words.isEmpty ? null : words,
+      atFrom: window?.from,
+      atTo: window?.to,
+      k: 3,
+      threshold: window != null ? 0.25 : 0.30,
+    );
+    if (hits.isEmpty) {
+      return window == null ? '没有找到相关的旧记录' : '「${window.label}」那段时间没有记录';
+    }
     String day(int ms) {
       final d = DateTime.fromMillisecondsSinceEpoch(ms);
       return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

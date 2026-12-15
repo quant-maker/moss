@@ -306,9 +306,22 @@ class MemoryStore {
   }
 
   /// 关键词候选：够长就走 FTS5 trigram（快、能命中子串），太短退化成 LIKE。
-  Future<List<Episode>> _keywordCandidates(String query, {int limit = 300}) async {
+  Future<List<Episode>> _keywordCandidates(
+    String query, {
+    int limit = 300,
+    DateTime? atFrom,
+    DateTime? atTo,
+  }) async {
     final q = query.trim();
     if (q.isEmpty) return const <Episode>[];
+    final int? fromMs = atFrom?.millisecondsSinceEpoch;
+    final int? toMs = atTo?.millisecondsSinceEpoch;
+    bool inWindow(Episode e) {
+      if (fromMs != null && e.at < fromMs) return false;
+      if (toMs != null && e.at >= toMs) return false;
+      return true;
+    }
+
     if (q.length >= 3) {
       try {
         final rows = await db.customSelect(
@@ -320,16 +333,21 @@ class MemoryStore {
           final list = await (db.select(db.episodes)
                 ..where((e) => e.id.isIn(ids) & e.weight.isBiggerThanValue(0)))
               .get();
-          if (list.isNotEmpty) return list;
+          final kept = list.where(inWindow).toList();
+          if (kept.isNotEmpty) return kept;
         }
       } catch (_) {
         // FTS 不可用（老库/特殊构建）就掉回 LIKE。
       }
     }
     return (db.select(db.episodes)
-          ..where((e) =>
-              (e.title.like('%$q%') | e.body.like('%$q%')) &
-              e.weight.isBiggerThanValue(0))
+          ..where((e) {
+            var cond =
+                (e.title.like('%$q%') | e.body.like('%$q%')) & e.weight.isBiggerThanValue(0);
+            if (fromMs != null) cond = cond & e.at.isBiggerOrEqualValue(fromMs);
+            if (toMs != null) cond = cond & e.at.isSmallerThanValue(toMs);
+            return cond;
+          })
           ..orderBy([(e) => dr.OrderingTerm(expression: e.at, mode: dr.OrderingMode.desc)])
           ..limit(limit))
         .get();
@@ -368,37 +386,68 @@ class MemoryStore {
   }
 
   /// 混合召回：FTS5 关键词 + int8 向量 + 实体图一跳扩展，再按 相关×重要×新鲜×重复 排序。
+  ///
+  /// [keywords] 是「去掉口水话之后的检索词」（`time_hints.contentWords`）：
+  /// 整句话丢进 FTS 是搜不到老事的，必须拆成词分开试。
+  /// [atFrom]/[atTo] 给的是时间段（「三年前」这类）：一旦给了，
+  /// **新鲜度按窗口内算**——否则三年前的记录按 14 天半衰算出来是 0，
+  /// 永远挤不进前几名，主人问「你还记得三年前…」就只能得到「没印象」。
   Future<List<Episode>> search({
     List<double>? vector,
     String? keyword,
+    List<String>? keywords,
+    DateTime? atFrom,
+    DateTime? atTo,
     int k = 3,
     double threshold = 0.30,
     bool includeLocalOnly = false,
     bool expand = true,
   }) async {
     final query = (keyword ?? '').trim();
+    final terms = <String>[
+      if (query.isNotEmpty) query,
+      ...?keywords?.where((e) => e.trim().isNotEmpty),
+    ];
     final qv = (vector == null || vector.isEmpty) ? null : quantizeVector(unitVector(vector));
+    final bool windowed = atFrom != null || atTo != null;
+    final int fromMs = atFrom?.millisecondsSinceEpoch ?? 0;
+    final int toMs = atTo?.millisecondsSinceEpoch ?? 1 << 62;
+    bool inWindow(Episode e) => e.at >= fromMs && e.at < toMs;
 
     // 候选：有关键词就先用 FTS/LIKE 圈一批，命中太少时再补最近的；
     // 注意是「补」不是「换」——整批换掉会把刚命中的旧记忆丢掉。
+    // 老库可能上万条，最近 2000 条里全是这几个月的，三年前的根本进不了池子；
+    // 所以给了时间窗时，池子按窗口取。
     Future<List<Episode>> recentPool() {
       return (db.select(db.episodes)
-            ..where((e) => e.weight.isBiggerThanValue(0))
+            ..where((e) {
+              var cond = e.weight.isBiggerThanValue(0);
+              if (windowed) cond = cond & e.at.isBetweenValues(fromMs, toMs - 1);
+              return cond;
+            })
             ..orderBy([(e) => dr.OrderingTerm(expression: e.at, mode: dr.OrderingMode.desc)])
-            ..limit(2000))
+            ..limit(windowed ? 800 : 2000))
           .get();
     }
 
     List<Episode> pool;
-    if (query.isNotEmpty) {
-      pool = await _keywordCandidates(query);
-      if (pool.length < 5) {
-        final known = pool.map((e) => e.id).toSet();
-        final more = await recentPool();
-        pool = <Episode>[...pool, ...more.where((e) => !known.contains(e.id))];
-      }
+    final found = <Episode>[];
+    for (final String term in terms) {
+      found.addAll(await _keywordCandidates(term, atFrom: atFrom, atTo: atTo));
+    }
+    if (found.isNotEmpty) {
+      final seen = <int>{};
+      pool = <Episode>[
+        for (final Episode e in found)
+          if (seen.add(e.id)) e,
+      ];
     } else {
-      pool = await recentPool();
+      pool = const <Episode>[];
+    }
+    if (pool.length < 5) {
+      final known = pool.map((e) => e.id).toSet();
+      final more = await recentPool();
+      pool = <Episode>[...pool, ...more.where((e) => !known.contains(e.id))];
     }
     if (pool.isEmpty) return const [];
 
@@ -411,10 +460,16 @@ class MemoryStore {
         final sim = cosineInt8(qv, e.vec!);
         if (sim > rel) rel = sim;
       }
-      if (query.isNotEmpty && (e.title.contains(query) || e.body.contains(query))) {
-        if (rel < 0.9) rel = 0.9;
+      for (final String term in terms) {
+        if (e.title.contains(term) || e.body.contains(term)) {
+          if (rel < 0.9) rel = 0.9;
+          break;
+        }
       }
-      final rec = recencyScore(DateTime.fromMillisecondsSinceEpoch(e.at), now);
+      // 时间窗里的事，新鲜度按「落在这个窗口」算：三年前也照样能被想起来。
+      final rec = windowed && inWindow(e)
+          ? 0.9
+          : recencyScore(DateTime.fromMillisecondsSinceEpoch(e.at), now);
       final score = hybridScore(
         relevance: rel,
         importance: e.weight,
@@ -456,6 +511,30 @@ class MemoryStore {
     final merged = <MapEntry<Episode, double>>[...scored, ...extra]
       ..sort((a, b) => b.value.compareTo(a.value));
     return merged.take(k).map((m) => m.key).toList();
+  }
+
+  /// 记忆的覆盖范围：最早一条、最新一条、总条数。
+  ///
+  /// 这个数字要写进提示词——他得知道「自己记得多久」，
+  /// 才不会一问到远处就答「没有记录」，也不会把三年前的事说成上周的。
+  Future<({DateTime? first, DateTime? last, int count})> span() async {
+    try {
+      final rows = await db.customSelect(
+        'SELECT MIN(at) AS a, MAX(at) AS b, COUNT(*) AS n FROM episodes WHERE weight > 0',
+      ).get();
+      if (rows.isEmpty) return (first: null, last: null, count: 0);
+      final row = rows.first;
+      final int? a = row.data['a'] as int?;
+      final int? b = row.data['b'] as int?;
+      final int n = (row.data['n'] as int?) ?? 0;
+      return (
+        first: a == null ? null : DateTime.fromMillisecondsSinceEpoch(a),
+        last: b == null ? null : DateTime.fromMillisecondsSinceEpoch(b),
+        count: n,
+      );
+    } catch (_) {
+      return (first: null, last: null, count: 0);
+    }
   }
 
   // ---------------------------------------------------------------- 分层块

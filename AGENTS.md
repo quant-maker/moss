@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 674 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 687 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -297,6 +297,29 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - `GamesPage` 读失败会在列表顶部写原因（不是转圈）；`GameFrame` 建不起
   `WebViewController` 时渲染 `_GameFrameError`，把原因和 asset 路径写出来——
   **两个页面都不许"白屏/转圈/闪退"了事**。
+
+### 记得久一点：远处的事怎么翻出来（v0.79.6）
+
+主人的期望原话：「你还记得吗？三年前……」——这是**召回**的问题，不是上下文窗口的问题。
+
+- 三个病根，缺一个都翻不出来：
+  1. 整句话丢给 FTS（`LIKE '%你还记得三年前…%'`）命中 0 → 必须先拆词
+     （`time_hints.contentWords`：摘掉口水话、指示词、量词）。
+  2. 「三年前」不认识 → 拆成时间段（`parseTimeWindow`：N年前是一年宽的带子、
+     去年/前年是整年、2023年6月是月、很久以前是开区间）。
+  3. **新鲜度按 now 算**：14 天半衰，三年前的事 recency≈0，永远排不进前几名
+     → 给了时间窗时，窗口内的事按 0.9 算新鲜度（`store.search` 里那句
+     `windowed && inWindow(e) ? 0.9 : recencyScore(...)`）。
+- 翻旧事**每轮自动做**（`_autoRecall`），不靠模型自己记得调 `recall`；
+  结果按「时间词+词」缓存 32 条，同一句重复问不重复 embedding。
+  召回为空且有时间窗时，明确告诉它"那段没有记录，别编"。
+- 记忆跨度（`store.span()`）每轮注入：`你记得的事覆盖 A 到 B，一共 N 条`。
+  **不许删这行**：它是他判断"我记不记得住这么久"的唯一依据。
+- `recall` 工具也走同一套（时间窗 + 拆词），两条路行为要一致。
+- 池子限制：给了时间窗时按窗口取 800 条，否则最近 2000 条——
+  老库上万条时，"最近 2000 条"里全是最近几个月，三年前根本进不了候选。
+- 测试：`test/time_hints_test.dart`（13 个）。加新的时间说法就往里加用例，
+  认不出**返回 null**（宁可全库检索，也不要锁死在错年份）。
 
 ### 历史会话为什么是空的（v0.79.5）
 
