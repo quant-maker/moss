@@ -196,6 +196,8 @@ docs/memory-design.md  记忆系统的设计文档
 命中 0），而 `Lapp/moss/moss/MainActivity;` 和
 `Lio/flutter/plugins/GeneratedPluginRegistrant;` 都还在。
 → **release 那一步的 R8 压缩/重命名把插件类处理掉了。**
+0.79.4 关掉压缩后，同样的检查全部命中 1 次（插件类都在：OK）；
+代价是 APK 从 59.6 MB 变成 64.9 MB——值得，插件能用比省 5 MB 重要。
 
 - Flutter 的插件注册是**按类名反射**的（`Class.forName` + `newInstance`），
   异常被它吞掉只 `Log.e`。类被改名/删掉 → 一个插件都不挂，界面毫无异常。
