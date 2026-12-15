@@ -1,5 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:path_provider/path_provider.dart';
+
 import 'settings_file.dart';
 
 /// `flutter test` 里没有插件、也不该往真实磁盘写：整个文件层直接短路，
@@ -91,6 +94,39 @@ List<Directory> _candidates() {
   return unique;
 }
 
+/// 系统自己告诉我们的 App 私有目录（0.79.5）。
+///
+/// 前面那条 `/data/user/0/<包名>` 是从 `/proc/self/cmdline` 拼的，绝大多数机器
+/// 都对；可 0.79.1 的体检单显示主人手机上**所有文件路径都是空的**——
+/// 要么包名没读对，要么目录不在那个位置（分身/多用户/厂商定制）。
+/// 现在插件通道修好了（0.79.4），直接问系统要更准：问得到就排最前面，
+/// 问不到（或超时）就照旧用拼出来的那套，两不耽误。
+Future<Directory?> _pluginStoreDir() async {
+  try {
+    final Directory base = await getApplicationSupportDirectory()
+        .timeout(const Duration(seconds: 2));
+    return Directory('${base.path}${Platform.pathSeparator}$_dirName');
+  } catch (e) {
+    debugPrint('[moss] 拿不到系统目录，退回猜的那套：$e');
+    return null;
+  }
+}
+
+/// 候选目录（异步版）：系统给的排第一，后面才是猜的。
+Future<List<Directory>> _candidatesAsync() async {
+  final Directory? plugin = await _pluginStoreDir();
+  final List<Directory> out = <Directory>[
+    if (plugin != null) plugin,
+    ..._candidates(),
+  ];
+  final List<Directory> unique = <Directory>[];
+  final Set<String> seen = <String>{};
+  for (final Directory dir in out) {
+    if (seen.add(dir.path)) unique.add(dir);
+  }
+  return unique;
+}
+
 /// 给「对话/设置存在哪」用的体检：每个候选目录现在到底有没有、多大。
 ///
 /// 返回的是给人看的行，客户端原样显示（复制给开发者就能定位问题）。
@@ -99,7 +135,7 @@ Future<List<String>> probeNamedJson(String name) async {
   final String? pkg = androidPackageName();
   out.add('平台：${Platform.operatingSystem}，包名：${pkg ?? '（拿不到）'}');
   out.add('systemTemp：${_safeTemp()}');
-  for (final Directory dir in _candidates()) {
+  for (final Directory dir in await _candidatesAsync()) {
     final String path = '${dir.path}${Platform.pathSeparator}$name';
     try {
       final File f = File(path);
@@ -129,7 +165,7 @@ String _safeTemp() {
 /// 插件通道一断，记忆库压根打不开，而且只 `debugPrint` 一句，
 /// 主人在界面上看到的就是"什么都不记得"。
 Future<Directory?> primaryStoreDir() async {
-  for (final Directory dir in _candidates()) {
+  for (final Directory dir in await _candidatesAsync()) {
     try {
       if (!await dir.exists()) await dir.create(recursive: true);
       // 真写一个小文件探一下：能建目录不等于写得进去。
@@ -150,7 +186,7 @@ Future<Directory?> primaryStoreDir() async {
 /// 那条通道一断，过几小时打开就是空对话。
 Future<String?> readNamedJson(String name) async {
   if (_inTest) return null;
-  for (final Directory dir in _candidates()) {
+  for (final Directory dir in await _candidatesAsync()) {
     try {
       final File f = File('${dir.path}${Platform.pathSeparator}$name');
       if (!await f.exists()) continue;
@@ -171,7 +207,7 @@ Future<SettingsWriteResult> writeNamedJson(String name, String json) async {
   if (_inTest) {
     return const SettingsWriteResult(SettingsStore.none, '测试环境不写盘');
   }
-  final List<Directory> dirs = _candidates();
+  final List<Directory> dirs = await _candidatesAsync();
   final bool sandboxed = Platform.isAndroid || Platform.isIOS;
   final List<String> failures = <String>[];
   for (int i = 0; i < dirs.length; i++) {

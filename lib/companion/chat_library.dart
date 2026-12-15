@@ -65,6 +65,15 @@ class ChatLibrary {
 
   static const String _index = 'sessions/index.json';
 
+  /// 老办法存的那段（`history.json`，0.77 起就是当前对话）。
+  ///
+  /// 主人 12-15：「历史会话看不见，每次进去都是空空如也的欢迎页面」。
+  /// 索引没建起来时（以前只在退后台/开新会话才存快照），列表就是空的；
+  /// 而那时候对话正文其实就躺在 `history.json` 里。这里把它当一段显示出来，
+  /// 不进索引、不写盘，所以点进去照样能接着聊。
+  static const String legacyId = 'history-current';
+  static const String _legacyFile = 'history.json';
+
   /// 注入缝：默认就是真实的文件层。测试里换成内存实现。
   static Future<String?> Function(String name) reader = readNamedJson;
   static Future<SettingsWriteResult> Function(String name, String json) writer =
@@ -96,7 +105,10 @@ class ChatLibrary {
 
   static Future<List<ChatSessionMeta>> list() async {
     final raw = await reader(_index);
-    if (raw == null) return const <ChatSessionMeta>[];
+    if (raw == null) {
+      final legacy = await _legacyMeta();
+      return legacy == null ? const <ChatSessionMeta>[] : <ChatSessionMeta>[legacy];
+    }
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const <ChatSessionMeta>[];
@@ -106,6 +118,10 @@ class ChatLibrary {
           out.add(ChatSessionMeta.fromJson(Map<String, dynamic>.from(e)));
         }
       }
+      if (out.isEmpty) {
+        final legacy = await _legacyMeta();
+        if (legacy != null) out.add(legacy);
+      }
       out.sort((a, b) => b.at.compareTo(a.at));
       return out;
     } catch (_) {
@@ -113,7 +129,33 @@ class ChatLibrary {
     }
   }
 
+  /// 把 `history.json` 读成一条"当前这段"，空的话返回 null。
+  static Future<ChatSessionMeta?> _legacyMeta() async {
+    final rows = await _legacyRows();
+    if (rows.isEmpty) return null;
+    final at = DateTime.now();
+    return ChatSessionMeta(
+      id: legacyId,
+      title: '${titleOf(rows, at)}（这段还没单独存）',
+      at: at,
+      count: rows.length,
+    );
+  }
+
+  static Future<List<String>> _legacyRows() async {
+    final raw = await reader(_legacyFile);
+    if (raw == null) return const <String>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <String>[];
+      return decoded.map((e) => e.toString()).toList();
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
   static Future<List<String>> rowsOf(String id) async {
+    if (id == legacyId) return _legacyRows();
     final raw = await reader(_path(id));
     if (raw == null) return const <String>[];
     try {
@@ -167,6 +209,7 @@ class ChatLibrary {
   }
 
   static Future<void> remove(String id) async {
+    if (id == legacyId) return; // 这段不是索引里的，别去动 history.json
     await writer(_path(id), '[]');
     final all = (await list()).where((s) => s.id != id).toList();
     await writer(_index, jsonEncode(all.map((s) => s.toJson()).toList()));

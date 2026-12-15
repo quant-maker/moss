@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moss/companion/chat_library.dart';
@@ -24,6 +26,35 @@ void main() {
   tearDown(() {
     ChatLibrary.reader = readNamedJson;
     ChatLibrary.writer = writeNamedJson;
+  });
+
+  test('索引没建起来、但 history.json 里聊过：列表里要能看见那一段', () async {
+    // 主人 12-15：「历史会话看不见，每次进去都是空空如也的欢迎页面」。
+    // 快照只在退后台/开新会话时收，索引空着；而他真正聊过的内容就在
+    // history.json 里。这种时候列表不能是空的。
+    disk['history.json'] = jsonEncode(<String>[
+      '{"role":"user","content":"你还记得我吗"}',
+    ]);
+
+    final list = await ChatLibrary.list();
+    expect(list.length, 1);
+    expect(list.first.id, ChatLibrary.legacyId);
+    expect(list.first.title, contains('你还记得我吗'));
+    expect(list.first.count, 1);
+
+    // 点进去要读得到那几行
+    final got = await ChatLibrary.rowsOf(ChatLibrary.legacyId);
+    expect(got.length, 1);
+  });
+
+  test('索引空、history.json 也空：列表还是空（不编造）', () async {
+    expect(await ChatLibrary.list(), isEmpty);
+  });
+
+  test('删「当前这段」不会去动 history.json', () async {
+    disk['history.json'] = jsonEncode(<String>['{"role":"user","content":"在吗"}']);
+    await ChatLibrary.remove(ChatLibrary.legacyId);
+    expect(disk['history.json'], contains('在吗'));
   });
 
   List<String> rows(List<String> texts) => <String>[

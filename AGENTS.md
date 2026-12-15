@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 671 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 674 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -297,6 +297,25 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - `GamesPage` 读失败会在列表顶部写原因（不是转圈）；`GameFrame` 建不起
   `WebViewController` 时渲染 `_GameFrameError`，把原因和 asset 路径写出来——
   **两个页面都不许"白屏/转圈/闪退"了事**。
+
+### 历史会话为什么是空的（v0.79.5）
+
+主人 12-15：「历史会话看不见，我每次进去都是空空如也的欢迎页面」。两件事叠加：
+
+- **快照太少**：以前只在「退后台」「开新会话」「打开历史列表之前」收一次，
+  聊完直接划掉 App 就一次都没存。现在 `_snapshotSoon()`（节流 20 秒）挂在
+  每句回完的地方，和 `ChatStore.save` 并排。
+- **目录可能是拼错的**：文件层原来只有 `/data/user/0/<包名>/…`（从
+  `/proc/self/cmdline` 拼）和 systemTemp 那几条。0.79.1 的体检单上，
+  主人手机里所有文件行都是「没有」——说明那条路径在真机上没落地。
+  现在 `_candidatesAsync()` 先问系统（`getApplicationSupportDirectory()`，
+  2 秒超时），问不到才用拼的那套；读的时候会挨个试，所以能自愈。
+  **加新落盘位置一定走 `_candidatesAsync()` 这一层，别自己拼路径。**
+- **`history.json` 也是历史会话**：索引空着但正文存在时，`ChatLibrary.list()`
+  会把它当成一段（id `history-current`，标题带「这段还没单独存」），
+  点进去照样接着聊；`remove` 对它是空操作，绝不写 `history.json`。
+- 列表空时 `_SessionSheet` 会把 `localStoreHealth()` 印在下面，带「复制」
+  （key `session-health-copy`）。**再遇到"这里是空的"，先让他复制这段。**
 
 ### 历史会话：能翻回以前那几段（v0.78）
 

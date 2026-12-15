@@ -3539,6 +3539,9 @@ String _workFailReason = '';
           }
         });
         unawaited(ChatStore.save(_messages));
+        // 顺手把这段收进历史会话（节流）：以前只在退后台/开新会话时收，
+        // 主人一口气聊完直接杀掉 App，列表里就什么都没有。
+        unawaited(_snapshotSoon());
         if (target.content.trim().isNotEmpty &&
             !_inCall &&
             _messages.contains(target)) {
@@ -5708,6 +5711,17 @@ String _workFailReason = '';
     }
   }
 
+  DateTime? _lastSnapshotAt;
+
+  /// 聊天过程中也会存会话快照，但别每句都写一次盘。
+  Future<void> _snapshotSoon() async {
+    final DateTime? last = _lastSnapshotAt;
+    final DateTime now = DateTime.now();
+    if (last != null && now.difference(last) < const Duration(seconds: 20)) return;
+    _lastSnapshotAt = now;
+    await _saveSessionSnapshot();
+  }
+
   /// 历史会话：先把手头这段收好，再让主人挑一段接着聊。
   Future<void> _openHistory() async {
     // 正在回话时换会话会把流接错人：让他这一句说完。
@@ -5720,6 +5734,8 @@ String _workFailReason = '';
     await _saveSessionSnapshot();
     if (!mounted) return;
     var sessions = await ChatLibrary.list();
+    final List<String> health =
+        sessions.isEmpty ? await localStoreHealth() : const <String>[];
     while (true) {
       if (!mounted) return;
       final picked = await showModalBottomSheet<String>(
@@ -5728,6 +5744,7 @@ String _workFailReason = '';
         isScrollControlled: true,
         builder: (ctx) => _SessionSheet(
           sessions: sessions,
+          health: health,
           currentId: _sessionId,
         ),
       );
@@ -10534,10 +10551,17 @@ class _NavRow extends StatelessWidget {
 ///
 /// 返回值：`open:<id>` 打开、`del:<id>` 删除、null 关掉。
 class _SessionSheet extends StatelessWidget {
-  const _SessionSheet({required this.sessions, this.currentId});
+  const _SessionSheet({
+    required this.sessions,
+    this.currentId,
+    this.health = const <String>[],
+  });
 
   final List<ChatSessionMeta> sessions;
   final String? currentId;
+
+  /// 列表空的时候把「存在哪」也摆出来，省得再来一轮猜。
+  final List<String> health;
 
   String _when(DateTime at) {
     final now = DateTime.now();
@@ -10569,12 +10593,66 @@ class _SessionSheet extends StatelessWidget {
             Divider(height: 1, color: AppPalette.line),
             if (sessions.isEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(24, 28, 24, 32),
-                child: Text(
-                  '还没有存下来的会话。聊过一段之后，退出 App 或者开新会话时，'
-                  '这一段会自动出现在这里。',
-                  textAlign: TextAlign.center,
-                  style: AppType.caption.copyWith(color: AppPalette.text3, height: 1.6),
+                padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
+                child: Column(
+                  children: <Widget>[
+                    Text(
+                      '还没有存下来的会话。聊过一段之后（退到后台、开新会话、'
+                      '或者每 20 秒），这一段就会出现在这里。',
+                      textAlign: TextAlign.center,
+                      style: AppType.caption
+                          .copyWith(color: AppPalette.text3, height: 1.6),
+                    ),
+                    if (health.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 14),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppPalette.surfaceAlt,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '如果明明聊过，就是这一层没写进去：',
+                              style: AppType.caption
+                                  .copyWith(color: AppPalette.text2),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final String line in health)
+                              Text(
+                                line,
+                                style: AppType.caption.copyWith(
+                                  color: AppPalette.text3,
+                                  height: 1.5,
+                                ),
+                              ),
+                            const SizedBox(height: 6),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton.icon(
+                                key: const ValueKey('session-health-copy'),
+                                onPressed: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.maybeOf(context);
+                                  await Clipboard.setData(
+                                      ClipboardData(text: health.join('\n')));
+                                  messenger?.showSnackBar(
+                                    const SnackBar(
+                                        content: Text('复制好了，贴给我就行')),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy_all_outlined, size: 16),
+                                label: const Text('复制'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               )
             else
