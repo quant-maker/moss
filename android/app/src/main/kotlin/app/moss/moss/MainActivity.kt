@@ -1,9 +1,15 @@
 package app.moss.moss
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
+import android.webkit.WebView
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -24,6 +30,63 @@ class MainActivity : FlutterActivity() {
                     result.error("clipboard", e.message, null)
                 }
             }
+
+        // 体检用：这台机器到底是什么，系统说了才算。
+        // 主人手机上「作品/语音/电话」一起坏，光看 Flutter 侧猜不出来。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/diag")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "machine") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    result.success(machineFacts())
+                } catch (e: Exception) {
+                    result.error("diag", e.message, null)
+                }
+            }
+    }
+
+    /**
+     * 机型、系统版本、ABI、内存页面大小、WebView 提供者、录音权限。
+     *
+     * 「页面大小」是这次最想看的：安卓 15 起有 16 KB 页面设备，
+     * 老 NDK 编出来的 .so 在这种机器上 dlopen 会直接失败，
+     * 表现就是语音、超分、本机模型全都不工作。
+     */
+    private fun machineFacts(): Map<String, Any?> {
+        val facts = HashMap<String, Any?>()
+        facts["机型"] = "${Build.MANUFACTURER} ${Build.MODEL}"
+        facts["系统"] = "Android ${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）"
+        facts["ABI"] = Build.SUPPORTED_ABIS.joinToString(", ")
+
+        try {
+            val page = Os.sysconf(OsConstants._SC_PAGESIZE)
+            val kb = page / 1024
+            facts["页面大小"] = "${page} 字节（${kb} KB）"
+        } catch (e: Throwable) {
+            facts["页面大小"] = "读不到：${e.message}"
+        }
+
+        try {
+            val pkg = WebView.getCurrentWebViewPackage()
+            facts["WebView"] = if (pkg == null) {
+                "没有可用的 WebView"
+            } else {
+                "${pkg.packageName} ${pkg.versionName}"
+            }
+        } catch (e: Throwable) {
+            facts["WebView"] = "查不到：${e.message}"
+        }
+
+        try {
+            val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            facts["录音权限"] = if (granted) "已授权" else "没授权"
+        } catch (e: Throwable) {
+            facts["录音权限"] = "查不到：${e.message}"
+        }
+        return facts
     }
 
     /**

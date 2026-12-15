@@ -23,6 +23,7 @@ import 'companion/work_claim.dart';
 import 'settings/endpoint_memory.dart';
 import 'settings/settings_file.dart';
 import 'settings/store_health.dart';
+import 'ui/machine_tile.dart';
 import 'companion/chat_queue.dart';
 import 'companion/design_kit.dart';
 import 'companion/figure_prompt.dart';
@@ -1934,6 +1935,25 @@ String _workFailReason = '';
   /// 开录还没完成的时候用户已经松手了。
   bool _endAfterStart = false;
 
+  /// 打开本机语音引擎。**绝不许把异常抛给按钮**——
+  /// 抛出去就是「按下去什么都不发生」，主人 12-15 说的「语音无法用/打电话没反应」
+  /// 有一半是这么来的：本机库加载失败时异常没人接。
+  Future<LocalAsrImpl?> _openLocalAsr(String kind) async {
+    try {
+      return await LocalAsrImpl.create(kind: kind);
+    } catch (e) {
+      debugPrint('[moss] local asr open failed: $e');
+      if (!mounted) return null;
+      setState(() {
+        _recording = false;
+        _listening = false;
+        _error = '本机语音库起不来：$e'
+            '——去设置→能力诊断→「这台机器能干什么」看一眼是哪一项不通。';
+      });
+      return null;
+    }
+  }
+
   Future<void> _holdStart() async {
     if (_inCall || _startingTalk) return;
     // 点第二下：结束这段录音并发送。
@@ -1950,7 +1970,8 @@ String _workFailReason = '';
       return;
     }
     if (localAsr) {
-      final engine = await LocalAsrImpl.create(kind: s.asrLocalModel);
+      final engine = await _openLocalAsr(s.asrLocalModel);
+      if (engine == null) return;
       if (!await engine.ready) {
         unawaited(_promptModelDownload());
         return;
@@ -2054,7 +2075,13 @@ String _workFailReason = '';
       _callFailStreak = 0;
     });
     final Settings? s = _settings;
-    if (s == null) return;
+    if (s == null) {
+      setState(() {
+        _callPhase = CallPhase.error;
+        _callErrorText = '设置还没读出来，等一下再按一次。';
+      });
+      return;
+    }
     // 通话用的是和按住说话同一条链路（录音 → 转写），所以先把它需要的都备齐。
     if (s.asrPreset != 'local' && s.apiKey.isEmpty) {
       setState(() {
@@ -2064,7 +2091,18 @@ String _workFailReason = '';
       return;
     }
     if (s.asrPreset == 'local') {
-      final engine = await LocalAsrImpl.create(kind: s.asrLocalModel);
+      LocalAsrImpl? engine;
+      try {
+        engine = await LocalAsrImpl.create(kind: s.asrLocalModel);
+      } catch (e) {
+        debugPrint('[moss] call asr open failed: $e');
+        setState(() {
+          _callPhase = CallPhase.error;
+          _callErrorText = '本机语音库起不来：$e'
+              '——设置→能力诊断→「这台机器能干什么」能看出是哪一项。';
+        });
+        return;
+      }
       if (!await engine.ready) {
         setState(() {
           _callPhase = CallPhase.error;
@@ -2380,7 +2418,13 @@ String _workFailReason = '';
       await s.copyWithAsr(preset: 'local', baseUrl: '', model: 'local').save();
       if (mounted) setState(() => _settings = s);
       if (!mounted) return;
-      final localEngine = await LocalAsrImpl.create(kind: s.asrLocalModel);
+      LocalAsrImpl? localEngine;
+      try {
+        localEngine = await LocalAsrImpl.create(kind: s.asrLocalModel);
+      } catch (e) {
+        if (mounted) setState(() => _error = '本机语音库起不来：$e');
+        return;
+      }
       if (await localEngine.ready) {
         if (mounted) setState(() => _voiceHint = '已切到本机离线识别，再说一次就行');
         return;
@@ -10035,6 +10079,14 @@ $_saveDetail
                   label: const Text('忘掉测过的结论'),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SectionCard(
+            key: const ValueKey('settings-section-machine'),
+            title: '这台机器能干什么',
+            children: <Widget>[
+              const MachineTile(),
             ],
           ),
           const SizedBox(height: 16),

@@ -1,0 +1,44 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moss/diag/machine_probe.dart';
+
+/// 体检单的两条纯逻辑：把系统事实排成给人看的话，以及认出 16 KB 内存页。
+///
+/// 主人 12-15：「作品打不开、语音不能用、打电话没反应，小模型都没工作」。
+/// 三块一起坏，最可能是这台机器缺了某样东西；16 KB 页面就是能让所有
+/// 老 SDK 编的 native 库一起加载失败的那种。
+void main() {
+  test('把系统事实排成几行，没值的项跳过', () {
+    final List<String> lines = factLines(<String, Object?>{
+      '机型': 'Xiaomi 14',
+      '系统': 'Android 15（SDK 35）',
+      'ABI': 'arm64-v8a',
+      '页面大小': '16384 字节（16 KB）',
+      'WebView': 'com.google.android.webview 130.0',
+      '录音权限': '已授权',
+    });
+    expect(lines.length, 6);
+    expect(lines.first, '机型：Xiaomi 14');
+    expect(lines[3], '内存页面大小：16384 字节（16 KB）');
+
+    final List<String> thin = factLines(<String, Object?>{
+      '机型': 'Xiaomi 14',
+      '系统': '',
+    });
+    expect(thin, <String>['机型：Xiaomi 14']);
+  });
+
+  test('系统那边出错也写出来，不吞', () {
+    expect(factLines(<String, Object?>{'错误': 'MissingPluginException'}),
+        <String>['系统查询失败：MissingPluginException']);
+  });
+
+  test('16 KB 内存页认得出来', () {
+    expect(isLargePage(<String, Object?>{'页面大小': '16384 字节（16 KB）'}), isTrue);
+    expect(isLargePage(<String, Object?>{'页面大小': '4096 字节（4 KB）'}), isFalse);
+    expect(isLargePage(<String, Object?>{}), isFalse);
+  });
+
+  test('空事实给一句人话，不是空页', () {
+    expect(factLines(<String, Object?>{}), <String>['读不到这台机器的信息']);
+  });
+}

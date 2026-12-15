@@ -1,0 +1,177 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+
+import '../diag/machine_channels_io.dart'
+    if (dart.library.html) '../diag/machine_channels_web.dart';
+import '../diag/machine_probe.dart';
+import '../diag/machine_webview_io.dart'
+    if (dart.library.html) '../diag/machine_webview_web.dart';
+import '../settings/store_health.dart';
+import '../ui/tokens.dart';
+
+/// 「这台机器能干什么」：点一下，把十几项真测一遍。
+///
+/// 主人 12-15 的原话：「作品打不开、语音无法用、打电话没反应，小模型都没工作」。
+/// 三块一起坏，说明问题不在功能本身，在这台机器少了某样东西（WebView、native 库、
+/// 权限、模型）。这一页就是把"少了哪样"直接问出来，省掉一轮轮猜。
+class MachineTile extends StatefulWidget {
+  const MachineTile({super.key});
+
+  @override
+  State<MachineTile> createState() => _MachineTileState();
+}
+
+class _MachineTileState extends State<MachineTile> {
+  bool _busy = false;
+  String? _error;
+  Map<String, Object?> _factsRaw = <String, Object?>{};
+  List<String> _facts = const <String>[];
+  List<ProbeItem> _items = const <ProbeItem>[];
+  List<String> _storage = const <String>[];
+
+  Future<void> _run() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _facts = const <String>[];
+      _items = const <ProbeItem>[];
+      _storage = const <String>[];
+    });
+    try {
+      final Map<String, Object?> facts = await machineFacts();
+      final List<String> rawFacts = factLines(facts);
+      final List<ProbeItem> items = <ProbeItem>[...await probeChannels()];
+
+      // native 库：语音、超分、本机模型全靠它们。
+      for (final ({String label, String lib}) l in const <({String label, String lib})>[
+        (label: '语音库（sherpa）', lib: 'libsherpa-onnx-c-api.so'),
+        (label: 'onnx 运行时', lib: 'libonnxruntime.so'),
+        (label: '超分插件库', lib: 'libflutter_onnxruntime.so'),
+      ]) {
+        final ({bool ok, String detail}) r = await tryOpenLib(l.lib);
+        items.add(ProbeItem(l.label, r.ok, r.detail));
+      }
+
+      items.add(await probeWebView());
+
+      // 模型文件：没有就没法离线说话。
+      for (final ({String label, String sub, String file}) m
+          in const <({String label, String sub, String file})>[
+        (label: '离线识别·Dolphin', sub: 'asr_dolphin', file: 'model.int8.onnx'),
+        (label: '离线识别·SenseVoice', sub: 'asr_sensevoice', file: 'model.int8.onnx'),
+        (label: '离线朗读·Kokoro', sub: 'tts_kokoro', file: 'model.onnx'),
+        (label: '超分模型', sub: 'upscale', file: 'realesr-general-x4v3.onnx'),
+      ]) {
+        final ({bool ok, String detail}) r =
+            await modelFileState(m.sub, m.file);
+        items.add(ProbeItem(m.label, r.ok, r.detail));
+      }
+
+      final List<String> storage = await localStoreHealth();
+      if (!mounted) return;
+      setState(() {
+        _factsRaw = facts;
+        _facts = rawFacts;
+        _items = items;
+        _storage = storage;
+        _busy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _busy = false;
+      });
+    }
+  }
+
+  String get _report => <String>[
+        '=== 这台机器能干什么 ===',
+        ..._facts,
+        '',
+        ..._items.map((ProbeItem i) => i.line),
+        '',
+        '=== 存在哪 ===',
+        ..._storage,
+      ].join('\n');
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          '作品、语音、电话用的是这台机器的 WebView、native 库、麦克风和离线模型。'
+          '点一下全测一遍，哪样不行会直接写出来。',
+          style: AppType.caption.copyWith(color: AppPalette.text3),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            FilledButton.icon(
+              key: const ValueKey('machine-run'),
+              onPressed: _busy ? null : _run,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.health_and_safety_outlined, size: 16),
+              label: Text(_busy ? '正在测…' : '开始体检'),
+            ),
+            const SizedBox(width: 8),
+            if (_items.isNotEmpty)
+              TextButton(
+                key: const ValueKey('machine-copy'),
+                onPressed: () async {
+                  final ScaffoldMessengerState? messenger =
+                      ScaffoldMessenger.maybeOf(context);
+                  await Clipboard.setData(ClipboardData(text: _report));
+                  messenger?.showSnackBar(
+                    const SnackBar(content: Text('体检单复制好了，贴给我就行')),
+                  );
+                },
+                child: const Text('复制'),
+              ),
+          ],
+        ),
+        if (_error != null) ...<Widget>[
+          const SizedBox(height: 10),
+          Text('体检没跑完：$_error',
+              style: AppType.caption.copyWith(color: AppPalette.danger)),
+        ],
+        if (_facts.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          for (final String f in _facts)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(f,
+                  style: AppType.caption.copyWith(color: AppPalette.text2)),
+            ),
+          if (isLargePage(_factsRaw)) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              '注意：这台机器用的是 16 KB 内存页。老 SDK 编出来的 native 库'
+              '在这种机器上会加载失败——语音、超分、本机模型都会不工作。',
+              style: AppType.caption.copyWith(color: AppPalette.warm),
+            ),
+          ],
+        ],
+        if (_items.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 14),
+          for (final ProbeItem i in _items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                i.line,
+                style: AppType.caption.copyWith(
+                  color: i.ok ? AppPalette.text2 : AppPalette.danger,
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}

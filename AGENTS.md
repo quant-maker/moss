@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 666 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 670 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -187,6 +187,26 @@ docs/memory-design.md  记忆系统的设计文档
 - `load()`：文件优先，文件空/不存在才回 prefs，读到就搬进文件（老用户迁移）。
 - 设置页「会话」区两个入口：「找回上一段对话」（`settings-restore-chat`，
   把上次「存档并清空」的那段合并回来）和「对话存在哪」（`settings-history-where`）。
+
+### 这台机器能干什么（v0.79.1）
+
+主人 12-15：「手机上他的作品打不开，语音无法用，打电话也没反应，小模型都没工作」。
+三块一起坏 → 不是功能坏了，是这台机器缺东西。别再猜，先测：
+
+- 设置 → 能力诊断 → **「这台机器能干什么」**（`lib/ui/machine_tile.dart`，
+  key `machine-run` / `machine-copy`）一项一项真调：
+  系统事实走新通道 `moss/diag`（`MainActivity.machineFacts()`，**含内存页面大小、
+  ABI、WebView 提供者、录音权限**）；插件通道、`dlopen` 三个 native 库、
+  WebView 真建一个加载 about:blank、离线模型文件在不在。
+- **16 KB 内存页是头号嫌疑**：安卓 15 起有这种设备，老 SDK 编的 `.so` 在里面
+  `dlopen` 会失败，于是语音、超分、本机模型一起死。`isLargePage()` 会单独提示。
+- 纯逻辑在 `lib/diag/machine_probe.dart`（`factLines` / `isLargePage`，有测试），
+  io/web 分开：`machine_native_io|web.dart`、`machine_channels_io|web.dart`、
+  `machine_webview_io|web.dart`。
+- **「按了没反应」是另一类病**：`LocalAsrImpl.create()` 在 `_holdStart` / `_enterCall`
+  里原来在 try 外面，库加载失败时异常没人接，按钮就"什么都不发生"。
+  现在统一走 `_openLocalAsr()`，失败写 `_error` / `_callErrorText`。
+  以后凡是"按钮点了没动静"，第一件事就是查有没有未捕获的 await 异常。
 
 ### 本机存储统一规矩（v0.79.0）
 
