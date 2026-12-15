@@ -92,7 +92,7 @@ class MainActivity : FlutterActivity() {
 
         // 插件到底挂上了几个：这是"通道全不通"最直接的一条证据。
         try {
-            PluginBootstrap.summary(engine).forEachIndexed { i, line ->
+            PluginBootstrap.summary().forEachIndexed { i, line ->
                 facts["插件" + (if (i == 0) "" else "_$i")] = line
             }
         } catch (e: Throwable) {

@@ -8,12 +8,12 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.79.2';
+const String kMossVersion = '0.79.3';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
   (
-    version: '0.79.2',
+    version: '0.79.3',
     note: '体检单把病因指出来了：你这台机器上，插件的通道**一个都没通**——'
         '系统存储、临时目录、录音、朗读、WebView 全是 channel-error，'
         '可 native 库（语音、onnx）都能加载。也就是说软件本身没坏，'

@@ -188,7 +188,7 @@ docs/memory-design.md  记忆系统的设计文档
 - 设置页「会话」区两个入口：「找回上一段对话」（`settings-restore-chat`，
   把上次「存档并清空」的那段合并回来）和「对话存在哪」（`settings-history-where`）。
 
-### 插件必须自己挂（v0.79.2）
+### 插件必须自己挂（v0.79.3）
 
 主人手机上（OPPO PLJ110 / Android 17 / SDK 37）2026-12-15 的体检结论：
 **所有插件通道全灭**（SharedPreferences、path_provider、record、flutter_tts、
@@ -204,8 +204,11 @@ webview 都是 `channel-error` / `MissingPluginException`），
   坏的跳过、记原因，其余照常。**加新插件时要把类名加进 `pluginClasses`**
   （名字来源：`.flutter-plugins-dependencies` + 各插件 pubspec 的
   `flutter.plugin.platforms.android.package/pluginClass`）。
-- 体检单会显示「插件数：N」「插件：A, B…」「自己挂的结果：成功 N 失败 M」
-  和每一条「挂不上：…」。**通道类问题先看这几行。**
+- 体检单会显示「插件数：N」「插件：A, B…」「失败 M 个」和每一条「挂不上：…」。
+  **通道类问题先看这几行。**
+- `add` / `has` 一律走 Java 反射（`registry.javaClass.getMethod(...)`）：
+  第一次直接写 `engine.plugins.add(...)` 在 CI 上编不过（`Unresolved reference
+  'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
 
