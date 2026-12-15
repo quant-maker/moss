@@ -11,7 +11,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-export 'machine_native_io.dart' if (dart.library.html) 'machine_native_web.dart';
+export 'machine_native_web.dart' if (dart.library.io) 'machine_native_io.dart';
 
 /// 一项体检结果。
 class ProbeItem {

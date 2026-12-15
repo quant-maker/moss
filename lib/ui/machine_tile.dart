@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
-import '../diag/machine_channels_io.dart'
-    if (dart.library.html) '../diag/machine_channels_web.dart';
+import '../diag/machine_channels_web.dart'
+    if (dart.library.io) '../diag/machine_channels_io.dart';
 import '../diag/machine_probe.dart';
-import '../diag/machine_webview_io.dart'
-    if (dart.library.html) '../diag/machine_webview_web.dart';
+import '../diag/machine_webview_web.dart'
+    if (dart.library.io) '../diag/machine_webview_io.dart';
 import '../settings/store_health.dart';
 import '../ui/tokens.dart';
 
