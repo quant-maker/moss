@@ -6070,6 +6070,11 @@ String _workFailReason = '';
     return engine;
   }
 
+  /// 念出来。顺序是**系统语音 → 本机 Kokoro → flutter_tts**。
+  ///
+  /// 为什么这个顺序：主人这台手机（ColorOS）一个系统引擎都没有，应用商店也搜不到；
+  /// 而 flutter_tts 在"有引擎但没设默认"的机器上又一声不响地失败。
+  /// 所以系统那条不通时，**先试已经下好的 Kokoro**，最后才轮到插件。
   Future<void> _speak(
     String text, {
     bool force = false,
@@ -6080,8 +6085,7 @@ String _workFailReason = '';
     // Long essays get tiring to hear.
     final spoken = text.length > 220 ? '${text.substring(0, 220)}…' : text;
 
-    // 系统语音优先走自己的通道：它按包名显式初始化，
-    // 在「装了引擎但没设默认」的机器上也能出声（flutter_tts 在那里是哑的）。
+    // 1) 系统语音：走自己的通道，按包名显式初始化。
     if (s.ttsEngine != 'local') {
       try {
         await speakSystemTts(
@@ -6092,34 +6096,32 @@ String _workFailReason = '';
         );
         return;
       } catch (e) {
-        debugPrint('[moss] 系统语音通道不可用，退回 flutter_tts：$e');
+        debugPrint('[moss] 系统语音通道不可用，改试本机 Kokoro：$e');
       }
     }
 
-    if (s.ttsEngine == 'local') {
-      try {
-        final engine = await _localTtsFor(s.ttsLocalModel);
-        if (await engine.ready) {
-          final ok = await engine.speak(
-            spoken,
-            sid: s.ttsSid,
-            speed: s.ttsSpeed,
-            awaitCompletion: awaitCompletion,
-          );
-          if (!ok) debugPrint('[moss] local tts produced nothing');
-          return;
-        }
-        if (!force) {
-          debugPrint('[moss] local tts model missing');
-          return;
-        }
-        // Call mode wants audio: fall through to the system engine.
-      } catch (e) {
-        debugPrint('[moss] local tts FAILED: $e');
-        if (!force) return;
+    // 2) 本机 Kokoro：模型在就念，不在就看是不是非念不可。
+    try {
+      final engine = await _localTtsFor(s.ttsLocalModel);
+      if (await engine.ready) {
+        final ok = await engine.speak(
+          spoken,
+          sid: s.ttsSid,
+          speed: s.ttsSpeed,
+          awaitCompletion: awaitCompletion,
+        );
+        if (ok) return;
+        debugPrint('[moss] local tts produced nothing');
+      } else if (!force) {
+        debugPrint('[moss] local tts model missing');
+        return;
       }
+    } catch (e) {
+      debugPrint('[moss] local tts FAILED: $e');
+      if (!force) return;
     }
 
+    // 3) 最后才是 plugin 那条：有的机器上它能用，能用就用。
     try {
       await _tts.stop();
       await _tts.setLanguage('zh-CN');
@@ -6129,20 +6131,6 @@ String _workFailReason = '';
       await _tts.speak(spoken);
     } catch (e) {
       debugPrint('[moss] system tts FAILED: $e');
-      // 有些手机根本没装中文语音包。Kokoro 只差一次下载，别让他哑掉。
-      try {
-        final engine = await _localTtsFor(s.ttsLocalModel);
-        if (await engine.ready) {
-          await engine.speak(
-            spoken,
-            sid: s.ttsSid,
-            speed: s.ttsSpeed,
-            awaitCompletion: awaitCompletion,
-          );
-        }
-      } catch (e2) {
-        debugPrint('[moss] local tts fallback FAILED: $e2');
-      }
     }
   }
 
@@ -8005,6 +7993,25 @@ $_saveDetail
     await deleteTempFile(out);
   }
 
+  /// 「一个系统引擎都没有」时的唯一出路：下 Kokoro，并当场切过去。
+  ///
+  /// 主人 12-16 找遍应用商店也没有语音引擎——不问他要不要了，直接给一条路。
+  Future<void> _useLocalTts() async {
+    setState(() {
+      _ttsEngine = 'local';
+      _ttsModel = kTtsModelKokoro;
+      _ttsModelsReady = false;
+    });
+    await _downloadTts();
+    if (!mounted || !_ttsModelsReady) return;
+    try {
+      final LocalTtsImpl engine = await LocalTtsImpl.create(model: kTtsModelKokoro);
+      await engine.speak('你好，我是 Moss。以后就用这个声音陪你。');
+    } catch (e) {
+      if (mounted) setState(() => _ttsProbeResult = '发声失败：$e');
+    }
+  }
+
   Future<void> _downloadTts() async {
     setState(() {
       _downloadingTts = true;
@@ -8928,12 +8935,36 @@ $_saveDetail
                 if (_ttsEngine == 'system') ...[
                   const SizedBox(height: 12),
                   if (_ttsEngines.isEmpty)
-                    Text(
-                      '这台手机里没找到系统语音引擎。系统语音不占空间，但得先有一个引擎；'
-                      '没有的话就用本机 Kokoro（要下载模型，占几百 MB）。',
-                      key: const ValueKey('settings-tts-no-engine'),
-                      style: AppType.caption
-                          .copyWith(color: AppPalette.text3, height: 1.6),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '这台手机没带系统语音引擎（ColorOS 常见，应用商店里也搜不到'
+                          '能用的）。不用再去找了——用本机 Kokoro，离线、不花钱，'
+                          '只是第一次要下模型。',
+                          key: const ValueKey('settings-tts-no-engine'),
+                          style: AppType.caption
+                              .copyWith(color: AppPalette.text3, height: 1.6),
+                        ),
+                        const SizedBox(height: 4),
+                        TextButton.icon(
+                          key: const ValueKey('settings-tts-use-kokoro'),
+                          onPressed: _downloadingTts ? null : _useLocalTts,
+                          icon: const Icon(Icons.download_outlined, size: 18),
+                          label: Text(
+                            _downloadingTts
+                                ? '正在下载 ${(_ttsProgress * 100).round()}%'
+                                : _ttsModelsReady
+                                    ? '改用本机朗读（模型已就绪）'
+                                    : '下载并改用本机朗读（约 '
+                                        '${((_ttsModelBytes > 0 ? _ttsModelBytes : ttsModelApproxBytes(kTtsModelKokoro)) / 1048576).round()} MB）',
+                          ),
+                        ),
+                        if (_downloadingTts) ...<Widget>[
+                          LinearProgressIndicator(value: _ttsProgress),
+                          const SizedBox(height: 4),
+                        ],
+                      ],
                     )
                   else ...<Widget>[
                     Text(

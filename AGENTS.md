@@ -237,6 +237,27 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
 
+### 探测别自己把库搞坏（v0.79.9）
+
+主人 12-16 的体检单上「超分运行时（onnx4j）：dlopen failed: cannot locate symbol
+OrtGetApiBase referenced by libonnxruntime4j_jni.so」——**这条红字是探法自己造的**。
+
+- 同一个进程里先用 Dart `DynamicLibrary.open('libonnxruntime.so')` 打开 ORT（本地作用域），
+  再 `dlopen` 依赖它的 `libonnxruntime4j_jni.so`，安卓链接器在查符号时看不到前者的
+  导出 → 报 cannot locate symbol。真用超分时 Java 先
+  `System.loadLibrary("onnxruntime4j_jni")`，依赖是链接器自己解析的，没问题。
+- 现在超分只走 Java 侧探：`moss/diag` 的 facts 里多 `onnx4j`
+  （`System.loadLibrary` try/catch），体检单把它渲染成 ✓/✗。
+  **别再为同一个功能同时用 FFI 和 JNI 各探一遍**，顺序会互相污染。
+- 反过来也要小心：`_files` 那几项 `dlopen` 是按顺序跑的，重的库放前面会连累后面。
+  要么只探一次，要么让系统那边探。
+- 另一条确认的事：ColorOS（OPPO PLJ110）**真没有系统 TTS 引擎**，
+  `queryIntentServices(ACTION_TTS_SERVICE)` 是空的，应用商店搜「语音」也只有
+  文字转语音的 app、没有能注册进系统的引擎。**所以这台机器的朗读只有 Kokoro 一条路。**
+  设置 → 声音在引擎为空时给一枚「下载并改用本机朗读」（`settings-tts-use-kokoro`），
+  下完当场试一句——别再让他去商店里找。`_speak` 的顺序也因此改成
+  **系统通道 → 本机 Kokoro → flutter_tts**（Kokoro 已在本地，最靠得住）。
+
 ### 系统语音自己点名（v0.79.8）
 
 主人 12-16：「能用系统语音最好，不占空间」——离线 Kokoro 要几百 MB，系统引擎 0 MB。
@@ -251,8 +272,8 @@ webview 都是 `channel-error` / `MissingPluginException`），
   `speak` 说一句，`setLanguage(zh-CN)` 不行就直接报错，不装没事人。
 - Dart 侧 `lib/voice/system_tts.dart`（io/web 条件导入），
   io 版封装通道，web 版是空实现。`test/system_tts_test.dart` 用 mock 通道测。
-- `_speak` 的顺序：**系统通道（moss/tts）→ flutter_tts → 本机 Kokoro**。
-  选了 `local` 才直接走 Kokoro。别把这段顺序换掉，换了等于回到哑巴。
+- `_speak` 的顺序见下面 0.79.9 那条：**系统通道 → 本机 Kokoro → flutter_tts**。
+  选了 `local` 就直接从 Kokoro 开始。别把这段顺序换掉，换了等于回到哑巴。
 - 设置 → 声音：列出引擎（`settings-tts-engine-<包名>` 单选，要 `RadioGroup` 包着，
   Flutter 3.35 起 `RadioListTile.groupValue` 已废弃）、「听一句」（`settings-tts-try`）
   和结果行（`settings-tts-result`）。一个都没有时是 `settings-tts-no-engine`，

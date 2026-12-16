@@ -170,6 +170,18 @@ class MainActivity : FlutterActivity() {
             facts["朗读引擎"] = "查不到：${e.message}"
         }
 
+        // 超分用的 ORT（Java 侧）：必须用 System.loadLibrary 探。
+        // 用 Dart 的 DynamicLibrary.open 探会自相矛盾——同一进程里先 dlopen 了
+        // libonnxruntime.so（本地作用域），再 dlopen 依赖它的 jni shim，
+        // 链接器会报 "cannot locate symbol OrtGetApiBase"。
+        // 主人 12-16 的体检单上那条红字就是我的探法自己造出来的。
+        try {
+            System.loadLibrary("onnxruntime4j_jni")
+            facts["onnx4j"] = "能加载"
+        } catch (e: Throwable) {
+            facts["onnx4j"] = "加载失败：" + (e.message ?: e.javaClass.simpleName)
+        }
+
         // 插件到底挂上了几个：这是"通道全不通"最直接的一条证据。
         try {
             PluginBootstrap.summary().forEachIndexed { i, line ->

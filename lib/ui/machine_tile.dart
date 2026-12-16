@@ -52,14 +52,19 @@ class _MachineTileState extends State<MachineTile> {
       for (final ({String label, String lib}) l in const <({String label, String lib})>[
         (label: '语音库（sherpa）', lib: 'libsherpa-onnx-c-api.so'),
         (label: 'onnx 运行时', lib: 'libonnxruntime.so'),
-        // 以前探的是 libflutter_onnxruntime.so——**这个库根本不存在**，
-        // flutter_onnxruntime 走的是 Java 层 + onnxruntime-android 的 AAR，
-        // 真正被加载的是 jni 那个 shim。探错库名会报一条红色假警报，
-        // 主人 12-16 就被它骗过一次（以为超分坏了）。
-        (label: '超分运行时（onnx4j）', lib: 'libonnxruntime4j_jni.so'),
       ]) {
         final ({bool ok, String detail}) r = await tryOpenLib(l.lib);
         items.add(ProbeItem(l.label, r.ok, r.detail));
+      }
+
+      // 超分（Java 侧 ORT）在系统那边用 System.loadLibrary 探。
+      // 这里不再 dlopen 那个 jni shim：同一进程里先 dlopen 了
+      // libonnxruntime.so（本地作用域），再 dlopen 依赖它的 shim 会报
+      // "cannot locate symbol OrtGetApiBase"——那是探法自己造出来的假故障。
+      final Object? ort = facts['onnx4j'];
+      if (ort != null) {
+        final String detail = '$ort';
+        items.add(ProbeItem('超分运行时（onnx4j）', detail == '能加载', detail));
       }
 
       items.add(await probeWebView());

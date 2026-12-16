@@ -48,7 +48,9 @@ Future<List<ProbeItem>> probeChannels() async {
       out.add(const ProbeItem(
         '系统朗读引擎',
         false,
-        '这台机器一个语音引擎都没装（去商店装一个「语音引擎」，或者用本机 Kokoro）',
+        '这台手机没带语音引擎（ColorOS 常见），商店里也搜不到——'
+            '不用再找了，用本机 Kokoro',
+        fix: 'tts_kokoro',
       ));
     } else {
       final SystemTtsEngine first = engines.first;
