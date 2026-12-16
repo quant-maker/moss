@@ -4,6 +4,8 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import '../diag/machine_channels_web.dart'
     if (dart.library.io) '../diag/machine_channels_io.dart';
 import '../diag/machine_probe.dart';
+import '../diag/model_fix_web.dart'
+    if (dart.library.io) '../diag/model_fix_io.dart';
 import '../diag/machine_webview_web.dart'
     if (dart.library.io) '../diag/machine_webview_io.dart';
 import '../settings/store_health.dart';
@@ -29,6 +31,10 @@ class _MachineTileState extends State<MachineTile> {
   List<ProbeItem> _items = const <ProbeItem>[];
   List<String> _storage = const <String>[];
 
+  /// 正在下哪个模型（`null` 表示没在下）。
+  String? _downloading;
+  double _progress = 0;
+
   Future<void> _run() async {
     setState(() {
       _busy = true;
@@ -46,7 +52,11 @@ class _MachineTileState extends State<MachineTile> {
       for (final ({String label, String lib}) l in const <({String label, String lib})>[
         (label: '语音库（sherpa）', lib: 'libsherpa-onnx-c-api.so'),
         (label: 'onnx 运行时', lib: 'libonnxruntime.so'),
-        (label: '超分插件库', lib: 'libflutter_onnxruntime.so'),
+        // 以前探的是 libflutter_onnxruntime.so——**这个库根本不存在**，
+        // flutter_onnxruntime 走的是 Java 层 + onnxruntime-android 的 AAR，
+        // 真正被加载的是 jni 那个 shim。探错库名会报一条红色假警报，
+        // 主人 12-16 就被它骗过一次（以为超分坏了）。
+        (label: '超分运行时（onnx4j）', lib: 'libonnxruntime4j_jni.so'),
       ]) {
         final ({bool ok, String detail}) r = await tryOpenLib(l.lib);
         items.add(ProbeItem(l.label, r.ok, r.detail));
@@ -55,16 +65,16 @@ class _MachineTileState extends State<MachineTile> {
       items.add(await probeWebView());
 
       // 模型文件：没有就没法离线说话。
-      for (final ({String label, String sub, String file}) m
-          in const <({String label, String sub, String file})>[
-        (label: '离线识别·Dolphin', sub: 'asr_dolphin', file: 'model.int8.onnx'),
-        (label: '离线识别·SenseVoice', sub: 'asr_sensevoice', file: 'model.int8.onnx'),
-        (label: '离线朗读·Kokoro', sub: 'tts_kokoro', file: 'model.onnx'),
-        (label: '超分模型', sub: 'upscale', file: 'realesr-general-x4v3.onnx'),
+      for (final ({String label, String sub, String file, String fix}) m
+          in const <({String label, String sub, String file, String fix})>[
+        (label: '离线识别·Dolphin', sub: 'asr_dolphin', file: 'model.int8.onnx', fix: 'asr_dolphin'),
+        (label: '离线识别·SenseVoice', sub: 'asr_sensevoice', file: 'model.int8.onnx', fix: 'asr_sensevoice'),
+        (label: '离线朗读·Kokoro', sub: 'tts_kokoro', file: 'model.onnx', fix: 'tts_kokoro'),
+        (label: '超分模型', sub: 'upscale', file: 'realesr-general-x4v3.onnx', fix: 'upscale'),
       ]) {
         final ({bool ok, String detail}) r =
             await modelFileState(m.sub, m.file);
-        items.add(ProbeItem(m.label, r.ok, r.detail));
+        items.add(ProbeItem(m.label, r.ok, r.detail, fix: m.fix));
       }
 
       final List<String> storage = await localStoreHealth();
@@ -82,6 +92,33 @@ class _MachineTileState extends State<MachineTile> {
         _error = '$e';
         _busy = false;
       });
+    }
+  }
+
+  /// 体检单里直接补下载：缺哪个点哪个，不用再去别处找入口。
+  Future<void> _download(String kind, String label) async {
+    if (_downloading != null) return;
+    setState(() {
+      _downloading = kind;
+      _progress = 0;
+    });
+    try {
+      await downloadModel(kind, onProgress: (double p) {
+        if (mounted) setState(() => _progress = p);
+      });
+      if (!mounted) return;
+      setState(() => _downloading = null);
+      await _run();
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$label 下好了，再体检一次就是 ✓')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _downloading = null);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('$label 没下成：$e')),
+      );
     }
   }
 
@@ -163,11 +200,49 @@ class _MachineTileState extends State<MachineTile> {
           for (final ProbeItem i in _items)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                i.line,
-                style: AppType.caption.copyWith(
-                  color: i.ok ? AppPalette.text2 : AppPalette.danger,
-                ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      i.line,
+                      style: AppType.caption.copyWith(
+                        color: i.ok ? AppPalette.text2 : AppPalette.danger,
+                      ),
+                    ),
+                  ),
+                  if (!i.ok && i.fix != null && modelFixSupported)
+                    _downloading == i.fix
+                        ? Padding(
+                            padding: const EdgeInsets.only(left: 10),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    value: _progress == 0 ? null : _progress,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${(_progress * 100).round()}%',
+                                  style: AppType.caption
+                                      .copyWith(color: AppPalette.text3),
+                                ),
+                              ],
+                            ),
+                          )
+                        : TextButton(
+                            key: ValueKey<String>('machine-fix-${i.fix}'),
+                            onPressed: _downloading == null
+                                ? () => _download(i.fix!, i.name)
+                                : null,
+                            child: const Text('下载'),
+                          ),
+                ],
               ),
             ),
         ],

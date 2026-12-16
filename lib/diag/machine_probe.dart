@@ -15,11 +15,15 @@ export 'machine_native_web.dart' if (dart.library.io) 'machine_native_io.dart';
 
 /// 一项体检结果。
 class ProbeItem {
-  const ProbeItem(this.name, this.ok, this.detail);
+  const ProbeItem(this.name, this.ok, this.detail, {this.fix});
 
   final String name;
   final bool ok;
   final String detail;
+
+  /// 这一项不行的时候能不能当场修：值是模型种类（`asr_dolphin` / `tts_kokoro` …）。
+  /// 体检单只负责"说出来"，能顺手修掉的就不让主人自己去找入口。
+  final String? fix;
 
   String get line => '${ok ? '✓' : '✗'} $name：$detail';
 }
@@ -62,6 +66,7 @@ List<String> factLines(Map<String, Object?> facts) {
   put('页面大小', '内存页面大小');
   put('WebView', 'WebView');
   put('录音权限', '录音权限');
+  put('朗读引擎', '系统里的朗读引擎');
   // 插件那几行原样抄过来：它们是"通道全不通"最直接的证据。
   for (final MapEntry<String, Object?> e in facts.entries) {
     if (e.key.startsWith('插件') && e.value != null) out.add('${e.value}');

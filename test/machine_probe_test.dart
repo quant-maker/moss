@@ -47,6 +47,29 @@ void main() {
     ]);
   });
 
+  test('朗读引擎那行也上屏（ColorOS 常见「一个都没装」）', () {
+    final lines = factLines(<String, Object?>{
+      '机型': 'OPPO PLJ110',
+      '朗读引擎': '一个都没装（系统里没有语音合成引擎）',
+    });
+    expect(lines, contains('系统里的朗读引擎：一个都没装（系统里没有语音合成引擎）'));
+  });
+
+  test('缺模型的行带着能修的标记', () {
+    const ProbeItem item = ProbeItem(
+      '离线朗读·Kokoro',
+      false,
+      '没下载（/x/model.onnx）',
+      fix: 'tts_kokoro',
+    );
+    expect(item.fix, 'tts_kokoro');
+    expect(item.ok, isFalse);
+    expect(item.line, startsWith('✗ 离线朗读·Kokoro：'));
+    // 没标记的项照旧能构造（兼容老调用点）
+    const ProbeItem plain = ProbeItem('WebView', true, '能加载页面');
+    expect(plain.fix, isNull);
+  });
+
   test('16 KB 内存页认得出来', () {
     expect(isLargePage(<String, Object?>{'页面大小': '16384 字节（16 KB）'}), isTrue);
     expect(isLargePage(<String, Object?>{'页面大小': '4096 字节（4 KB）'}), isFalse);

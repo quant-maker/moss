@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 687 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 689 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -236,6 +236,24 @@ webview 都是 `channel-error` / `MissingPluginException`），
   'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
+
+### 体检单别自己吓自己（v0.79.7）
+
+主人 12-16 的体检单上，插件已经 13 个全挂上（上一轮的病治好了），但有两条红字是假的：
+
+- **`libflutter_onnxruntime.so` 根本不存在**。`flutter_onnxruntime` 走的是
+  Java → `onnxruntime-android` AAR（`libonnxruntime.so` + `libonnxruntime4j_jni.so`）。
+  以前探这个库名，必然报「dlopen failed: library not found」，把主人吓得以为超分坏了。
+  现在探 `libonnxruntime4j_jni.so`。**加 native 探测前先 `unzip -l` 看 APK 里到底有什么。**
+- **「系统朗读引擎：一个都没读到」也要给下一步**：`flutter_tts.getLanguages` 空列表
+  有两种来源（没装引擎 / 引擎在但不报语言）。现在 `moss/diag` 多一行
+  「朗读引擎」= `queryIntentServices(ACTION_TTS_SERVICE)` 的包名，两边一对就知道是哪种；
+  探测本身再问一次 `isLanguageAvailable('zh-CN')`。
+- **缺什么就在体检单里补什么**：`ProbeItem.fix`（`asr_dolphin` / `asr_sensevoice` /
+  `tts_kokoro` / `upscale`）→ 行尾出现「下载」（key `machine-fix-<kind>`），
+  走 `lib/diag/model_fix_io.dart` 的真实下载（web 是空实现，按钮不出现）。
+  下完自动重跑一次体检。**新增可下载的东西就加一个 fix 种类，别再让主人去别处找入口。**
+- 判据：体检单上凡是 ✗，都要能回答"下一步做什么"。答不出来的那一行就是噪声。
 
 ### 这台机器能干什么（v0.79.1）
 

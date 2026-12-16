@@ -52,7 +52,20 @@ Future<List<ProbeItem>> probeChannels() async {
           .length;
       out.add(ProbeItem('系统朗读引擎', true, '${langs.length} 种语言，中文 $zh 种'));
     } else {
-      out.add(const ProbeItem('系统朗读引擎', false, '一个都没读到'));
+      // 空列表有两种可能：系统里没装引擎，或者引擎装了就绪但一个语言都不报。
+      // 上面那行「系统里的朗读引擎」会列出装了哪些，两边一对就知道是哪种。
+      bool zh = false;
+      try {
+        zh = await tts
+                .isLanguageAvailable('zh-CN')
+                .timeout(const Duration(seconds: 3)) ==
+            true;
+      } catch (_) {}
+      out.add(ProbeItem(
+        '系统朗读引擎',
+        false,
+        zh ? '读得到中文，但语言列表是空的' : '一个都没读到（多半系统里没装朗读引擎，看上一行）',
+      ));
     }
   } catch (e) {
     out.add(ProbeItem('系统朗读引擎', false, '调不通：${_short(e)}'));

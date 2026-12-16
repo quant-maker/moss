@@ -8,10 +8,19 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.79.6';
+const String kMossVersion = '0.79.7';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
+  (
+    version: '0.79.7',
+    note: '体检单上原来有一条红字是我自己吓自己：它去开一个叫 '
+        'libflutter_onnxruntime.so 的库，可那个库根本不存在——超分走的是另一个名字，'
+        '一直是好的。这条假警报已经改掉，现在探的是真在跑的那个。'
+        '另外两件事：没下载的模型后面多了一个「下载」按钮，不用再自己去别处找入口；'
+        '朗读那行会先列出这台机器装了哪些语音引擎，这样"一个都没读到"到底是没装、'
+        '还是装了不吭声，一眼能分清。',
+  ),
   (
     version: '0.79.6',
     note: '这一版专门治"记得远"。以前你要问「还记得吗，三年前……」，我多半只能'

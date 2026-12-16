@@ -3,6 +3,7 @@ package app.moss.moss
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -88,6 +89,22 @@ class MainActivity : FlutterActivity() {
             facts["录音权限"] = if (granted) "已授权" else "没授权"
         } catch (e: Throwable) {
             facts["录音权限"] = "查不到：${e.message}"
+        }
+
+        // 装了哪些朗读引擎。ColorOS 这类国内 ROM 经常一个 TTS 引擎都没有，
+        // flutter_tts 那边只会得到空列表——光看那个看不出是"没引擎"还是"引擎坏了"。
+        try {
+            val intent = Intent("android.intent.action.TTS_SERVICE")
+            val engines = packageManager.queryIntentServices(intent, 0)
+                .mapNotNull { it.serviceInfo?.packageName }
+                .distinct()
+            facts["朗读引擎"] = if (engines.isEmpty()) {
+                "一个都没装（系统里没有语音合成引擎）"
+            } else {
+                engines.joinToString(", ")
+            }
+        } catch (e: Throwable) {
+            facts["朗读引擎"] = "查不到：${e.message}"
         }
 
         // 插件到底挂上了几个：这是"通道全不通"最直接的一条证据。
