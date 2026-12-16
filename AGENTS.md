@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 689 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 695 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -236,6 +236,29 @@ webview 都是 `channel-error` / `MissingPluginException`），
   'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
+
+### 系统语音自己点名（v0.79.8）
+
+主人 12-16：「能用系统语音最好，不占空间」——离线 Kokoro 要几百 MB，系统引擎 0 MB。
+
+- **别再靠 `flutter_tts.getLanguages` 判断有没有引擎**：它内部那个 `TextToSpeech`
+  在"装了引擎但没设默认"的机器上初始化失败，返回空列表，看起来像没装。
+  ColorOS 这类国内 ROM 很常见。
+- 现在走自己的通道 `moss/tts`（`android/.../SystemTts.kt`）：
+  `engines` 用 `queryIntentServices(ACTION_TTS_SERVICE)` 列包名 + 应用名；
+  `probe` 按包名 `TextToSpeech(ctx, listener, pkg)` 显式初始化，
+  报「能说中文 / 缺中文语音数据 / 不支持中文」；
+  `speak` 说一句，`setLanguage(zh-CN)` 不行就直接报错，不装没事人。
+- Dart 侧 `lib/voice/system_tts.dart`（io/web 条件导入），
+  io 版封装通道，web 版是空实现。`test/system_tts_test.dart` 用 mock 通道测。
+- `_speak` 的顺序：**系统通道（moss/tts）→ flutter_tts → 本机 Kokoro**。
+  选了 `local` 才直接走 Kokoro。别把这段顺序换掉，换了等于回到哑巴。
+- 设置 → 声音：列出引擎（`settings-tts-engine-<包名>` 单选，要 `RadioGroup` 包着，
+  Flutter 3.35 起 `RadioListTile.groupValue` 已废弃）、「听一句」（`settings-tts-try`）
+  和结果行（`settings-tts-result`）。一个都没有时是 `settings-tts-no-engine`，
+  文案要给出后路（用 Kokoro），不能只说"没有"。
+- 选中的包名存 `Settings.ttsSystemPackage`（空串 = 系统默认）。
+- 体检单「系统朗读引擎」也改走同一个通道，和设置页的结论必须一致。
 
 ### 体检单别自己吓自己（v0.79.7）
 

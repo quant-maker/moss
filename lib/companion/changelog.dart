@@ -8,10 +8,19 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.79.7';
+const String kMossVersion = '0.79.8';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
+  (
+    version: '0.79.8',
+    note: '系统语音这块我换了做法：不再靠第三方的朗读插件去问"有什么引擎"，'
+        '而是自己按包名把手机里的引擎找出来、一个个点名试，谁能说中文就用谁。'
+        '以前问不到是因为很多手机装了引擎却没设默认，插件那边初始化失败就一声不响——'
+        '现在绕开这个坑，系统语音照旧不占空间、不用下载。'
+        '设置 → 声音里会列出这台机器上的引擎，选一个点「听一句」当场听到；'
+        '一个都没装的话，那行会直接告诉你，还给了用离线 Kokoro 的后路。',
+  ),
   (
     version: '0.79.7',
     note: '体检单上原来有一条红字是我自己吓自己：它去开一个叫 '

@@ -112,6 +112,7 @@ import 'voice/tts_engine.dart';
 import 'voice/vad.dart';
 import 'voice/local_asr_web.dart' if (dart.library.io) 'voice/local_asr_io.dart';
 import 'voice/local_tts_web.dart' if (dart.library.io) 'voice/local_tts_io.dart';
+import 'voice/system_tts.dart';
 
 // Injected by tools/build-web.ps1 / build-apk.ps1 from the local launcher.
 const kInjectedKey = '__MOSS_KEY__';
@@ -504,6 +505,8 @@ class Settings {
 
   /// 同声传译的目标语言；空＝关（正常聊天）。
   String translateTarget;
+  /// 选定的系统语音引擎包名；空串 = 用系统默认的第一个。
+  String ttsSystemPackage;
   int ttsSid;
   double ttsSpeed;
   int proactiveIdleMinutes;
@@ -564,6 +567,7 @@ class Settings {
     this.ttsEngine = 'system',
     this.ttsLocalModel = kTtsModelKokoro,
     this.translateTarget = '',
+    this.ttsSystemPackage = '',
     this.ttsSid = 47,
     this.ttsSpeed = 1.0,
     this.proactiveIdleMinutes = 8,
@@ -691,6 +695,7 @@ class Settings {
       ttsEngine: pick(j['ttsEngine'] as String?, 'system'),
       ttsLocalModel: normalizeTtsModel(j['ttsLocalModel'] as String?),
       translateTarget: (j['translateTarget'] ?? '') as String? ?? '',
+      ttsSystemPackage: (j['ttsSystemPackage'] as String?) ?? '',
       ttsSid: (j['ttsSid'] as num?)?.toInt() ?? 47,
       ttsSpeed: (j['ttsSpeed'] as num?)?.toDouble() ?? 1.0,
       proactiveIdleMinutes: (j['proactiveIdleMinutes'] as num?)?.toInt() ?? 8,
@@ -772,7 +777,8 @@ class Settings {
         'ttsEngine': ttsEngine,
         'ttsLocalModel': ttsLocalModel,
         'translateTarget': translateTarget,
-        'ttsSid': ttsSid,
+        'ttsSystemPackage': ttsSystemPackage,
+      'ttsSid': ttsSid,
         'ttsSpeed': ttsSpeed,
         'proactiveIdleMinutes': proactiveIdleMinutes,
         'skin': skin,
@@ -6074,6 +6080,22 @@ String _workFailReason = '';
     // Long essays get tiring to hear.
     final spoken = text.length > 220 ? '${text.substring(0, 220)}…' : text;
 
+    // 系统语音优先走自己的通道：它按包名显式初始化，
+    // 在「装了引擎但没设默认」的机器上也能出声（flutter_tts 在那里是哑的）。
+    if (s.ttsEngine != 'local') {
+      try {
+        await speakSystemTts(
+          package: s.ttsSystemPackage.isEmpty ? null : s.ttsSystemPackage,
+          text: spoken,
+          rate: 0.52,
+          pitch: 1.05,
+        );
+        return;
+      } catch (e) {
+        debugPrint('[moss] 系统语音通道不可用，退回 flutter_tts：$e');
+      }
+    }
+
     if (s.ttsEngine == 'local') {
       try {
         final engine = await _localTtsFor(s.ttsLocalModel);
@@ -7087,6 +7109,10 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _recordingRef = false;
   final AudioRecorder _refRecorder = AudioRecorder();
   int _refSecondsLeft = 0;
+  late String _ttsEnginePackage;
+  List<SystemTtsEngine> _ttsEngines = const <SystemTtsEngine>[];
+  bool _probingTts = false;
+  String? _ttsProbeResult;
   late int _ttsSid;
   late double _ttsSpeed;
   /// 语音模型的真实体积（从包内清单算，界面不再手写死数字）。
@@ -7567,6 +7593,8 @@ $_saveDetail
     _scenePrompt = TextEditingController();
     _ttsEnabled = widget.initial.ttsEnabled;
     _ttsEngine = widget.initial.ttsEngine;
+    _ttsEnginePackage = widget.initial.ttsSystemPackage;
+    unawaited(_loadTtsEngines());
     _ttsModel = normalizeTtsModel(widget.initial.ttsLocalModel);
     _translateTarget = widget.initial.translateTarget;
     _ttsSid = widget.initial.ttsSid;
@@ -8053,6 +8081,38 @@ $_saveDetail
     }
   }
 
+  Future<void> _loadTtsEngines() async {
+    final List<SystemTtsEngine> list = await listSystemTtsEngines();
+    if (!mounted) return;
+    setState(() => _ttsEngines = list);
+  }
+
+  /// 试听：用当前选的引擎说一句，成不成写回一行小字。
+  Future<void> _trySystemTts() async {
+    if (_probingTts) return;
+    setState(() {
+      _probingTts = true;
+      _ttsProbeResult = null;
+    });
+    final String? pkg = _ttsEnginePackage.isEmpty ? null : _ttsEnginePackage;
+    final String detail = await probeSystemTts(pkg);
+    if (!mounted) return;
+    setState(() {
+      _probingTts = false;
+      _ttsProbeResult = detail;
+    });
+    if (!detail.startsWith('能说中文')) return;
+    try {
+      await speakSystemTts(
+        package: pkg,
+        text: '你好，我是 Moss。这条声音来自这台手机自带的语音引擎。',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _ttsProbeResult = '发声失败：$e');
+    }
+  }
+
   Settings _collect() {
     return Settings(
       baseUrl: _base.text.trim(),
@@ -8074,6 +8134,7 @@ $_saveDetail
       ttsEngine: _ttsEngine,
       ttsLocalModel: _ttsModel,
       translateTarget: _translateTarget,
+      ttsSystemPackage: _ttsEnginePackage,
       ttsSid: _ttsSid,
       ttsSpeed: _ttsSpeed,
       provider: _provider,
@@ -8864,6 +8925,73 @@ $_saveDetail
                     onChanged: (v) => setState(() => _ttsEngine = v ?? 'system'),
                   ),
                 ),
+                if (_ttsEngine == 'system') ...[
+                  const SizedBox(height: 12),
+                  if (_ttsEngines.isEmpty)
+                    Text(
+                      '这台手机里没找到系统语音引擎。系统语音不占空间，但得先有一个引擎；'
+                      '没有的话就用本机 Kokoro（要下载模型，占几百 MB）。',
+                      key: const ValueKey('settings-tts-no-engine'),
+                      style: AppType.caption
+                          .copyWith(color: AppPalette.text3, height: 1.6),
+                    )
+                  else ...<Widget>[
+                    Text(
+                      '用哪个引擎念（都是系统自带的，不占空间）',
+                      style: AppType.caption.copyWith(color: AppPalette.text3),
+                    ),
+                    const SizedBox(height: 6),
+                    RadioGroup<String>(
+                      groupValue: _ttsEnginePackage,
+                      onChanged: (String? v) =>
+                          setState(() => _ttsEnginePackage = v ?? ''),
+                      child: Column(
+                        children: <Widget>[
+                          for (final SystemTtsEngine e in _ttsEngines)
+                            RadioListTile<String>(
+                              key: ValueKey<String>(
+                                  'settings-tts-engine-${e.package}'),
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              value: e.package,
+                              title: Text(e.name, style: AppType.bodySmall),
+                              subtitle: Text(
+                                e.package,
+                                style: AppType.caption
+                                    .copyWith(color: AppPalette.text3),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        key: const ValueKey('settings-tts-try'),
+                        onPressed: _probingTts ? null : _trySystemTts,
+                        icon: _probingTts
+                            ? const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.volume_up_outlined, size: 16),
+                        label: Text(_probingTts ? '正在试…' : '听一句'),
+                      ),
+                    ),
+                    if (_ttsProbeResult != null)
+                      Text(
+                        _ttsProbeResult!,
+                        key: const ValueKey('settings-tts-result'),
+                        style: AppType.caption.copyWith(
+                          color: _ttsProbeResult!.startsWith('能说中文')
+                              ? AppPalette.text2
+                              : AppPalette.danger,
+                        ),
+                      ),
+                  ],
+                ],
                 if (_ttsEngine == 'local') ...[
                   const SizedBox(height: 12),
                   SettingsRow(

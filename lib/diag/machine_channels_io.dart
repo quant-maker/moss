@@ -1,10 +1,10 @@
 import 'dart:io';
 
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../voice/system_tts.dart';
 import 'machine_probe.dart';
 
 /// 手机上要测的那几样：系统存储、临时目录、麦克风权限、语音引擎。
@@ -39,32 +39,24 @@ Future<List<ProbeItem>> probeChannels() async {
     out.add(ProbeItem('麦克风权限', false, '问不到：${_short(e)}'));
   }
 
-  // 系统语音合成。有的机器一个中文引擎都没有，念出来就是没声音。
+  // 系统语音合成：走自己的通道（moss/tts），按包名显式初始化。
+  // 用 flutter_tts 的 getLanguages 判断不准：它在"装了引擎但没设默认"的
+  // 机器上拿到空列表（初始化失败被吞），看起来像没装。
   try {
-    final FlutterTts tts = FlutterTts();
-    final Object? langs = await tts
-        .getLanguages
-        .timeout(const Duration(seconds: 5), onTimeout: () => null);
-    if (langs is List && langs.isNotEmpty) {
-      final int zh = langs
-          .map((Object? e) => '$e')
-          .where((String s) => s.toLowerCase().startsWith('zh'))
-          .length;
-      out.add(ProbeItem('系统朗读引擎', true, '${langs.length} 种语言，中文 $zh 种'));
-    } else {
-      // 空列表有两种可能：系统里没装引擎，或者引擎装了就绪但一个语言都不报。
-      // 上面那行「系统里的朗读引擎」会列出装了哪些，两边一对就知道是哪种。
-      bool zh = false;
-      try {
-        zh = await tts
-                .isLanguageAvailable('zh-CN')
-                .timeout(const Duration(seconds: 3)) ==
-            true;
-      } catch (_) {}
-      out.add(ProbeItem(
+    final List<SystemTtsEngine> engines = await listSystemTtsEngines();
+    if (engines.isEmpty) {
+      out.add(const ProbeItem(
         '系统朗读引擎',
         false,
-        zh ? '读得到中文，但语言列表是空的' : '一个都没读到（多半系统里没装朗读引擎，看上一行）',
+        '这台机器一个语音引擎都没装（去商店装一个「语音引擎」，或者用本机 Kokoro）',
+      ));
+    } else {
+      final SystemTtsEngine first = engines.first;
+      final String detail = await probeSystemTts(first.package);
+      out.add(ProbeItem(
+        '系统朗读引擎',
+        detail.startsWith('能说中文'),
+        '${engines.length} 个引擎 · ${first.name}：$detail',
       ));
     }
   } catch (e) {

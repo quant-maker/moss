@@ -13,6 +13,7 @@ import android.system.OsConstants
 import android.webkit.WebView
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 
@@ -22,6 +23,7 @@ class MainActivity : FlutterActivity() {
         // 主人手机上 Flutter 的自动注册整个失效（见 PluginBootstrap 注释）。
         // 这里一个个手动挂，失败也照样往下走。
         PluginBootstrap.ensure(flutterEngine)
+        SystemTts.attach(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/clipboard")
             .setMethodCallHandler { call, result ->
                 if (call.method != "image") {
@@ -37,6 +39,9 @@ class MainActivity : FlutterActivity() {
 
         // 体检用：这台机器到底是什么，系统说了才算。
         // 主人手机上「作品/语音/电话」一起坏，光看 Flutter 侧猜不出来。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/tts")
+            .setMethodCallHandler { call, result -> handleTts(call, result) }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/diag")
             .setMethodCallHandler { call, result ->
                 if (call.method != "machine") {
@@ -49,6 +54,64 @@ class MainActivity : FlutterActivity() {
                     result.error("diag", e.message, null)
                 }
             }
+    }
+
+    /**
+     * 系统语音：列引擎、试引擎、说话。
+     *
+     * flutter_tts 在没设默认引擎的机器上一句话都说不出来（初始化失败、静默），
+     * 这里按包名显式初始化，能用就用——系统语音不占空间。
+     */
+    private fun handleTts(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "engines" -> result.success(SystemTts.engines())
+            "probe" -> {
+                val pkg = call.argument<String>("package")
+                SystemTts.create(pkg) { tts ->
+                    if (tts == null) {
+                        result.error("tts", "引擎起不来：${pkg ?: "默认"}", null)
+                    } else {
+                        val detail = SystemTts.probeLanguage(tts)
+                        try {
+                            tts.shutdown()
+                        } catch (e: Throwable) {
+                        }
+                        result.success(detail)
+                    }
+                }
+            }
+            "speak" -> {
+                val pkg = call.argument<String>("package")
+                val text = call.argument<String>("text") ?: ""
+                val rate = (call.argument<Double>("rate") ?: 0.52).toFloat()
+                val pitch = (call.argument<Double>("pitch") ?: 1.05).toFloat()
+                if (text.isBlank()) {
+                    result.success(false)
+                    return
+                }
+                SystemTts.create(pkg) { tts ->
+                    if (tts == null) {
+                        result.error("tts", "引擎起不来：${pkg ?: "默认"}", null)
+                    } else {
+                        SystemTts.speak(tts, text, rate, pitch) { err ->
+                            // 别马上 shutdown：有的引擎要等音频真正播完。
+                            android.os.Handler(mainLooper).postDelayed({
+                                try {
+                                    tts.shutdown()
+                                } catch (e: Throwable) {
+                                }
+                            }, 1500)
+                            if (err == null) {
+                                result.success(true)
+                            } else {
+                                result.error("tts", err, null)
+                            }
+                        }
+                    }
+                }
+            }
+            else -> result.notImplemented()
+        }
     }
 
     /**
