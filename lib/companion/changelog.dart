@@ -8,10 +8,19 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.79.9';
+const String kMossVersion = '0.80.0';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
+  (
+    version: '0.80.0',
+    note: '上一条红字里的「下载失败」我查清了：这台手机的网络连 github.com 的域名都解析不出来，'
+        '模型全放在 GitHub 上，所以四个都下不动——不是手机的问题，是我把鸡蛋放一个篮子。'
+        '现在下载会一条线路一条线路地试：直连不通就换加速镜像，'
+        '哪条都不通时会把每条线路的错因都写出来，不再只有一句"下载失败"。'
+        '另外超分那条红字也找到了真原因：安卓直接从安装包里读库，找不到符号；'
+        '这版把库改成装的时候解出来，按老规矩加载。',
+  ),
   (
     version: '0.79.9',
     note: '体检单上「超分运行时加载失败」那条也是我探法不对造成的：我先自己打开了'

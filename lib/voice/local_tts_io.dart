@@ -13,6 +13,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
+
+import '../net/gh_mirror.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import '../settings/model_dirs_io.dart';
@@ -128,13 +130,15 @@ class LocalTtsImpl {
       await _downloadZipVoice(onProgress);
       return;
     }
+    // 顺序反过来：先下整包（走 GitHub 镜像，主人网络里只有这条路通），
+    // 整包失败再退回逐文件（hf-mirror 那条老路，2026-12 起多半是死的）。
     try {
-      await _downloadFromMirror(onProgress);
+      await _downloadBundle(onProgress);
       return;
     } catch (e) {
-      debugPrint('[moss] kokoro mirror download failed, trying github: $e');
+      debugPrint('[moss] kokoro 整包下载失败，改试逐文件：$e');
     }
-    await _downloadBundle(onProgress);
+    await _downloadFromMirror(onProgress);
   }
 
   /// 按包内清单逐文件下载；哪台主机通用哪台，断了会换一台重来。
@@ -264,44 +268,30 @@ class LocalTtsImpl {
 
   Future<void> _downloadBundle(void Function(double progress)? onProgress) async {
     final archiveFile = File('${_dir.path}/kokoro.tar.bz2');
-    final client = http.Client();
-    try {
-      final res = await client.send(http.Request('GET', Uri.parse(_bundleUrl)));
-      if (res.statusCode != 200) throw Exception('下载失败 HTTP ${res.statusCode}');
-      final total = res.contentLength ?? 0;
-      var got = 0;
-      final sink = archiveFile.openWrite();
-      try {
-        await for (final chunk in res.stream) {
-          sink.add(chunk);
-          got += chunk.length;
-          // Download is ~85% of the work; extraction is the rest.
-          if (total > 0) onProgress?.call(got / total * 0.85);
-        }
-      } finally {
-        await sink.close();
+    // 一条线路不通就换下一条（直连 + 几个 GitHub 镜像），
+    // 下载占进度的 85%，解包算剩下的。
+    await downloadWithMirrors(
+      _bundleUrl,
+      archiveFile,
+      onProgress: (double p) => onProgress?.call(p * 0.85),
+    );
+    onProgress?.call(0.86);
+    final bytes = await archiveFile.readAsBytes();
+    final tar = BZip2Decoder().decodeBytes(bytes);
+    final entries = TarDecoder().decodeBytes(tar);
+    // Files live under a top-level folder; strip it.
+    for (final entry in entries) {
+      if (entry.isFile) {
+        final parts = entry.name.split('/');
+        final rel = parts.length > 1 ? parts.sublist(1).join('/') : entry.name;
+        // The mirror path stores the quantised name; the engine wants model.onnx.
+        final out = File('${_dir.path}/${rel == 'model.int8.onnx' ? 'model.onnx' : rel}');
+        await out.parent.create(recursive: true);
+        await out.writeAsBytes(entry.content as List<int>);
       }
-
-      onProgress?.call(0.86);
-      final bytes = await archiveFile.readAsBytes();
-      final tar = BZip2Decoder().decodeBytes(bytes);
-      final entries = TarDecoder().decodeBytes(tar);
-      // Files live under a top-level folder; strip it.
-      for (final entry in entries) {
-        if (entry.isFile) {
-          final parts = entry.name.split('/');
-          final rel = parts.length > 1 ? parts.sublist(1).join('/') : entry.name;
-          // The mirror path stores the quantised name; the engine wants model.onnx.
-          final out = File('${_dir.path}/${rel == 'model.int8.onnx' ? 'model.onnx' : rel}');
-          await out.parent.create(recursive: true);
-          await out.writeAsBytes(entry.content as List<int>);
-        }
-      }
-      await archiveFile.delete();
-      onProgress?.call(1);
-    } finally {
-      client.close();
     }
+    await archiveFile.delete();
+    onProgress?.call(1);
   }
 
   sherpa.OfflineTts _tts() {

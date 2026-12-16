@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 695 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 699 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -236,6 +236,41 @@ webview 都是 `channel-error` / `MissingPluginException`），
   'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
+
+### 模型下载：一条线路不算路（v0.80.0）
+
+主人 12-16 手机上的原文：`ClientException with SocketException: Failed host lookup:
+'github.com' (OS Error: No address associated with hostname, errno = 7)`。
+**国内移动网络里 github.com 连域名都解析不出来**，而四个离线模型全挂在 GitHub Releases 上，
+于是"点了下载"等于没点。
+
+- 统一走 `lib/net/gh_mirror.dart`：`downloadWithMirrors(githubUrl, target)` 按
+  `kGitHubMirrors` 顺序试（直连 → `gh-proxy.com` → `ghfile.geekertao.top` →
+  `ghproxy.cfd` → `ghproxy.net`，2026-12 实测能取到 147 MB 的 tarball，回 206）。
+  先写 `.part`、成功才 rename：断网不留半个模型。
+- **失败要把每条线路的错因摊开**（`ModelMirrorException`），
+  界面照抄 `toString()` 就行；一句"下载失败"等于没说。
+- 三个下载点都接了：ASR 整包（`local_asr_io._downloadBundle`）、
+  Kokoro 整包（`local_tts_io._downloadBundle`）、超分模型（`upscaler_io`）。
+- **Kokoro 的顺序换成整包优先**：hf-mirror 那条逐文件的路 2026-12 起会 308 回
+  huggingface.co（国内打不开），整包走镜像才是活路；逐文件留作后备。
+- 加新的模型下载：别再直接 `http.Client().send(...)` 一个 GitHub 地址，
+  一律 `downloadWithMirrors`。镜像清单会变，改那一个常量就够了。
+
+### 打包方式：库要解出来（v0.80.0）
+
+0.79.9 的体检单还是红：`dlopen failed: cannot locate symbol "OrtGetApiBase"
+referenced by ".../base.apk!/lib/arm64-v8a/libonnxruntime4j_jni.so"`。
+路径里的 `base.apk!` 说明库是**直接从 apk 里 mmap 的**（`extractNativeLibs=false`，
+AGP 8 的默认值）。我查过包里的 `libonnxruntime.so`：`OrtGetApiBase` 确实在导出表里，
+所以不是库本身的问题，是这种加载方式下依赖查不到符号。
+
+- 现在 `packaging.jniLibs.useLegacyPackaging = true` + manifest 里
+  `android:extractNativeLibs="true"`：安装时把 `.so` 解到
+  `/data/app/.../lib/arm64`，链接器按老规矩按路径找依赖。
+  代价是多占约 30 MB 存储，APK 反而小一点（库被压缩了）。
+- 验包时要看 `.so` 的 `compress_type`：**stored = 又回到 apk 内映射了**，
+  应该是 deflate。`tmp/so_dynamic.py` 能直接打印这一行。
 
 ### 探测别自己把库搞坏（v0.79.9）
 

@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
+
+import '../net/gh_mirror.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import '../settings/model_dirs_io.dart';
@@ -124,40 +126,26 @@ class LocalAsrImpl {
   Future<void> _downloadBundle(void Function(double progress)? onProgress) async {
     final url = _urls[kind]!;
     final tmp = File('${_dir.path}/bundle.tar.bz2');
-    final client = http.Client();
-    try {
-      final res = await client.send(http.Request('GET', Uri.parse(url)));
-      if (res.statusCode != 200) throw Exception('下载失败 HTTP ${res.statusCode}');
-      final total = res.contentLength ?? 0;
-      var got = 0;
-      final sink = tmp.openWrite();
-      try {
-        await for (final chunk in res.stream) {
-          sink.add(chunk);
-          got += chunk.length;
-          if (total > 0) onProgress?.call(got / total * 0.85);
-        }
-      } finally {
-        await sink.close();
-      }
-
-      onProgress?.call(0.86);
-      final bytes = await tmp.readAsBytes();
-      final tar = BZip2Decoder().decodeBytes(bytes);
-      final entries = TarDecoder().decodeBytes(tar);
-      for (final entry in entries) {
-        if (!entry.isFile) continue;
-        final parts = entry.name.split('/');
-        final name = parts.last;
-        // Only the pieces the recogniser needs.
-        if (name != 'model.int8.onnx' && name != 'tokens.txt') continue;
-        await File('${_dir.path}/$name').writeAsBytes(entry.content as List<int>);
-      }
-      await tmp.delete();
-      onProgress?.call(1);
-    } finally {
-      client.close();
+    // 一条线路不通就换下一条：主人网络里 github.com 连域名都解析不出来。
+    await downloadWithMirrors(
+      url,
+      tmp,
+      onProgress: (double p) => onProgress?.call(p * 0.85),
+    );
+    onProgress?.call(0.86);
+    final bytes = await tmp.readAsBytes();
+    final tar = BZip2Decoder().decodeBytes(bytes);
+    final entries = TarDecoder().decodeBytes(tar);
+    for (final entry in entries) {
+      if (!entry.isFile) continue;
+      final parts = entry.name.split('/');
+      final name = parts.last;
+      // Only the pieces the recogniser needs.
+      if (name != 'model.int8.onnx' && name != 'tokens.txt') continue;
+      await File('${_dir.path}/$name').writeAsBytes(entry.content as List<int>);
     }
+    await tmp.delete();
+    onProgress?.call(1);
   }
 
   sherpa.OfflineRecognizer _engine() {

@@ -42,6 +42,15 @@ android {
 
     packaging {
         jniLibs {
+            // **把 .so 解出来放文件系统，别直接从 apk 里 mmap。**
+            // 主人手机的体检单上一直是：
+            //   dlopen failed: cannot locate symbol "OrtGetApiBase"
+            //   referenced by ".../base.apk!/lib/arm64-v8a/libonnxruntime4j_jni.so"
+            // 这条路径里的 base.apk! 就是"没解包、直接从 apk 映射"的样子：
+            // jni shim 找依赖的 libonnxruntime.so 时拿不到符号表里的东西。
+            // 解包之后走 /data/app/.../lib/arm64 里的真文件，链接器按老规矩找，
+            // 和绝大多数 App 一样。多占约 30 MB 存储，换超分能用，值。
+            useLegacyPackaging = true
             // ndk.abiFilters alone did not prune the AAR-provided .so files.
             excludes += setOf("lib/armeabi-v7a/**", "lib/x86_64/**")
             // sherpa_onnx 的安卓包自带一份 libonnxruntime.so，onnxruntime 插件也带一份，

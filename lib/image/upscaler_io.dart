@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 
+import '../net/gh_mirror.dart';
 import '../settings/model_dirs_io.dart';
 import 'upscale_plan.dart';
 
@@ -50,31 +51,12 @@ class UpscaleModel {
       onProgress?.call(1);
       return;
     }
-    final File part = File('${target.path}.part');
-    final HttpClient client = HttpClient();
+    // 模型放在我们自己的 release 上，但主人网络里 github.com 解析不出来，
+    // 所以照样要走镜像线路（见 lib/net/gh_mirror.dart）。
     try {
-      final HttpClientRequest req = await client.getUrl(Uri.parse(url));
-      final HttpClientResponse res = await req.close();
-      if (res.statusCode != 200) {
-        throw UpscaleException('下载失败：HTTP ${res.statusCode}');
-      }
-      final int total = res.contentLength;
-      final IOSink sink = part.openWrite();
-      var got = 0;
-      await for (final List<int> chunk in res) {
-        sink.add(chunk);
-        got += chunk.length;
-        if (total > 0) onProgress?.call((got / total).clamp(0.0, 1.0));
-      }
-      await sink.flush();
-      await sink.close();
-      if (await part.length() < 1000000) {
-        throw UpscaleException('下载的文件不完整');
-      }
-      await part.rename(target.path);
-      onProgress?.call(1);
-    } finally {
-      client.close();
+      await downloadWithMirrors(url, target, onProgress: onProgress);
+    } on ModelMirrorException catch (e) {
+      throw UpscaleException('$e');
     }
   }
 
