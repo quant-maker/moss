@@ -5,20 +5,40 @@ SHA='7e3c6fb5225d3ccf22807ee641332669df34650d'
 SRC="$ROOT/android/mnn-src"
 LIB="$ROOT/android/mnn-android"
 ZIP="$ROOT/android/mnn-runtime.zip"
+HEADERS="$ROOT/android/mnn-headers.zip"
 
-if [ ! -d "$SRC/.git" ]; then
-  # Fresh cache only; do not discard an unrelated user's directory.
-  if [ -e "$SRC" ]; then
-    echo "$SRC already exists without .git; refusing to overwrite" >&2
+needed=0
+for file in transformers/llm/engine/include/llm/llm.hpp include/MNN/expr/Expr.hpp LICENSE; do
+  [ -f "$SRC/$file" ] || needed=1
+done
+
+if [ "$needed" -eq 1 ]; then
+  # CI hit TLS errors in git clone: fetch an immutable tag archive instead.
+  curl --fail --location --retry 3 --retry-delay 3 --connect-timeout 20 --max-time 240 \
+    "https://github.com/alibaba/MNN/archive/refs/tags/${TAG}.zip" --output "$HEADERS"
+  unzip -q -t "$HEADERS"
+  prefix="$(unzip -Z1 "$HEADERS" | head -n 1)"
+  if [ "$prefix" != "MNN-${TAG}/" ]; then
+    echo "Unexpected MNN source archive root: $prefix" >&2
     exit 1
   fi
-  git -c http.version=HTTP/1.1 clone --depth 1 --branch "$TAG" --single-branch \
-    https://github.com/alibaba/MNN.git "$SRC"
+  if [ -f "$SRC/.mnn-revision" ] && [ "$(cat "$SRC/.mnn-revision")" != "$SHA" ]; then
+    echo "Pinned source is from another revision" >&2
+    exit 1
+  fi
+  mkdir -p "$SRC"
+  unzip -q -o "$HEADERS" "${prefix}*" -d "$SRC"
+  cp -R "$SRC/MNN-${TAG}/." "$SRC/"
+  printf '%s\n' "$SHA" > "$SRC/.mnn-revision"
 fi
 
-actual="$(git -C "$SRC" rev-parse HEAD)"
+if [ -f "$SRC/.mnn-revision" ]; then
+  actual="$(cat "$SRC/.mnn-revision")"
+else
+  actual="$(git -C "$SRC" rev-parse HEAD)"
+fi
 if [ "$actual" != "$SHA" ]; then
-  echo "MNN headers do not match the runtime: $actual (expected $SHA)" >&2
+  echo "MNN source and runtime are out of sync: $actual" >&2
   exit 1
 fi
 
