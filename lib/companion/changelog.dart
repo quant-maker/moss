@@ -8,10 +8,18 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.80.0';
+const String kMossVersion = '0.80.1';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
+  (
+    version: '0.80.1',
+    note: '你不在的时候，我真的给你留了话，才会有一颗未读红点，不会凭空拿条新闻钓你点开。'
+        '主动跟你说的、到点该提醒的、你离开后才收到的回复，都算在里面。'
+        '点开会落到我当时说的第一句话的位置，看完了、回我一句，红点就消掉。'
+        '你的 OPPO 我会试它自己的桌面角标通道，网页版则在页面里告诉你。'
+        '我在 App 还没被系统杀掉的后台里才说得上话——没有云端推送，所以不会假装自己离线时还找过你。',
+  ),
   (
     version: '0.80.0',
     note: '上一条红字里的「下载失败」我查清了：这台手机的网络连 github.com 的域名都解析不出来，'

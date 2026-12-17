@@ -46,6 +46,7 @@ import 'companion/skills.dart';
 import 'companion/usage.dart';
 import 'companion/initiative.dart';
 import 'companion/proactive_context.dart';
+import 'companion/unread_messages.dart';
 import 'companion/transcript.dart';
 import 'companion/turn_status.dart';
 import 'companion/changelog.dart';
@@ -1223,6 +1224,88 @@ final List<Message> kPreviewMessages = <Message>[
   ),
 ];
 
+/// 离开以后他真正说过的话。角标、顶部提示、聊天里的定位线共用这一份。
+final UnreadInbox mossUnreadInbox = UnreadInbox();
+final GlobalKey<NavigatorState> _mossNavigator = GlobalKey<NavigatorState>();
+VoidCallback? _openUnreadChat;
+
+/// 角标不是一句没头没尾的"有新消息"：点开正好看到他当时说的那句。
+class _UnreadToast extends StatelessWidget {
+  const _UnreadToast();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<UnreadItem?>(
+      valueListenable: mossUnreadInbox.notice,
+      builder: (BuildContext context, UnreadItem? unread, Widget? _) {
+        if (unread == null) return const SizedBox.shrink();
+        return Positioned(
+          top: 0,
+          left: 16,
+          right: 16,
+          child: SafeArea(
+            child: Material(
+              color: AppPalette.surfaceAlt,
+              elevation: 8,
+              borderRadius: BorderRadius.circular(AppRadii.m),
+              child: InkWell(
+                key: const ValueKey<String>('moss-unread-open'),
+                borderRadius: BorderRadius.circular(AppRadii.m),
+                onTap: () {
+                  // 设置页或其他页面之上也能点：回到他这段对话的未读起点。
+                  _mossNavigator.currentState?.popUntil((route) => route.isFirst);
+                  _openUnreadChat?.call();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.m),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppPalette.danger,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '${mossUnreadInbox.length > 99 ? 99 : mossUnreadInbox.length}',
+                          key: const ValueKey<String>('moss-unread-count'),
+                          style: AppType.caption.copyWith(color: const Color(0xFFFFFFFF)),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.m),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text('你离开时，Moss 来找过你', style: AppType.body),
+                            const SizedBox(height: 4),
+                            Text(
+                              unread.text,
+                              key: const ValueKey<String>('moss-unread-text'),
+                              style: AppType.caption.copyWith(color: AppPalette.text2),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.s),
+                      Text('去看看 ›', style: AppType.caption.copyWith(color: AppPalette.primary)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class MossApp extends StatelessWidget {
   const MossApp({super.key});
   @override
@@ -1233,7 +1316,16 @@ class MossApp extends StatelessWidget {
       valueListenable: activeSkin,
       builder: (BuildContext context, MossSkin skin, Widget? _) {
         return MaterialApp(
+          navigatorKey: _mossNavigator,
           title: skin.webTitle,
+          builder: (BuildContext context, Widget? child) {
+            return Stack(
+              children: <Widget>[
+                if (child != null) child,
+                const _UnreadToast(),
+              ],
+            );
+          },
           debugShowCheckedModeBanner: false,
           theme: AppTheme.dark(),
           home: const ChatPage(),
@@ -1250,6 +1342,9 @@ class ChatPage extends StatefulWidget {
 }
 
 class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
+  final UnreadInbox _unread = mossUnreadInbox;
+  final GlobalKey _firstUnreadKey = GlobalKey();
+  int? _unreadJumpAt;
   final _input = TextEditingController();
   final FocusNode _composerFocus = FocusNode();
   final _scroll = ScrollController();
@@ -1398,7 +1493,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               '说的，刚才我这边没开着，晚了。）'
           : item.prompt;
       setState(() {
-        _messages.add(Message('assistant', text));
+        final scheduled = Message('assistant', text);
+        _messages.add(scheduled);
+        unawaited(_unread.noteAssistant(scheduled.at, scheduled.content));
         next = <ScheduleItem>[
           for (final row in next)
             if (row.id == item.id) markFired(row, now) else row,
@@ -1587,6 +1684,10 @@ String _workFailReason = '';
   @override
   void initState() {
     super.initState();
+    _openUnreadChat = _openUnreadNow;
+    unawaited(_unread.restore().then((_) {
+      if (mounted) setState(() {});
+    }));
     WidgetsBinding.instance.addObserver(this);
     _lifecycle = AppLifecycleListener(
       onHide: _noteHidden,
@@ -1683,13 +1784,24 @@ String _workFailReason = '';
         return;
       }
       final cursor = await ChatStore.loadCursor();
-      if (!mounted || history.isEmpty) return;
+      if (!mounted || history.isEmpty) {
+        await _unread.retainExisting(<int>{
+          for (final message in _messages)
+            if (message.role == 'assistant') message.at.millisecondsSinceEpoch,
+        });
+        if (mounted) setState(() {});
+        return;
+      }
       // 磁盘里的旧历史与加载期间已经出现的消息合并，绝不 clear 掉新的。
       final merged = ChatStore.merge(history, _messages);
       // 没有游标的存档来自旧版本：老消息当作已整理，只留最近 20 条走一遍正常触发。
       final treated = cursor == null
           ? (merged.length > 20 ? merged.length - 20 : 0)
           : (cursor < 0 ? 0 : (cursor > merged.length ? merged.length : cursor));
+      _unread.retainExisting(<int>{
+        for (final message in merged)
+          if (message.role == 'assistant') message.at.millisecondsSinceEpoch,
+      });
       setState(() {
         _messages
           ..clear()
@@ -1710,6 +1822,7 @@ String _workFailReason = '';
 
   @override
   void dispose() {
+    if (identical(_openUnreadChat, _openUnreadNow)) _openUnreadChat = null;
     _cancelPaste?.call();
     _callPhase = CallPhase.off;
     _callAmp?.cancel();
@@ -1759,18 +1872,48 @@ String _workFailReason = '';
   /// Records when the app/tab went away. The first caller wins; both
   /// [AppLifecycleListener] and [WidgetsBindingObserver] may report it.
   void _noteHidden() {
+    _unread.setAway(true);
     _hiddenAt ??= DateTime.now();
   }
 
   /// On return, a pause of [reopenGap] or more is a reopen opportunity.
   /// Consuming [_hiddenAt] keeps the two lifecycle APIs from double-firing.
   void _noteShown() {
+    _unread.setAway(false);
     final hiddenAt = _hiddenAt;
     _hiddenAt = null;
     if (hiddenAt != null &&
         DateTime.now().difference(hiddenAt) >= reopenGap) {
       unawaited(_consider(InitiativeTrigger.reopen));
     }
+  }
+
+  /// 只打开第一句未读；找不到正文时保留账本，绝不装作读掉了。
+  Future<void> _openUnreadNow() async {
+    final int? stamp = _unread.firstAt;
+    if (stamp == null) return;
+    final int i = _messages.indexWhere(
+      (m) => m.role == 'assistant' && m.at.millisecondsSinceEpoch == stamp,
+    );
+    if (i < 0) {
+      _snack('正在找出他刚才说的那句，稍等一下…');
+      return;
+    }
+    setState(() => _unreadJumpAt = stamp);
+    await WidgetsBinding.instance.endOfFrame;
+    final BuildContext? anchor = _firstUnreadKey.currentContext;
+    if (anchor != null && anchor.mounted) {
+      await Scrollable.ensureVisible(
+        anchor,
+        alignment: .2,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
+    } else {
+      _scrollToEnd();
+    }
+    await _unread.read();
+    if (mounted) setState(() => _unreadJumpAt = null);
   }
 
   void _onScroll() {
@@ -3519,7 +3662,7 @@ String _workFailReason = '';
         await _answerWithWhatWeHave(s, convo, target);
       }
 
-      await _splitIntoSentences(target);
+      await _splitIntoSentences(target, awayUnread: true);
 
       _turnsSinceDigest++;
       if (s.memoryEnabled && _turnsSinceDigest >= 3) {
@@ -5123,6 +5266,7 @@ String _workFailReason = '';
   /// The user actually sent something: forgive past silence, mark the day as
   /// anchored and restart the long-silence clock.
   void _noteUserMessage() {
+    unawaited(_unread.read());
     final now = DateTime.now();
     _rollDay(now);
     // 他开口了：上一条带链接的话算是被接住，冷却清零。
@@ -5563,6 +5707,9 @@ String _workFailReason = '';
         }
       }
 
+      // 角标说的是"他有句话等你"，不是"网上又多了一条新闻"。
+      // 该轮只在他自己的话发出去以后才记，模型返回 SILENCE 不亮红点。
+
       final urls = isShare ? _urlsIn(said) : const <String>[];
       final now = DateTime.now();
       final spoken = Message('assistant', said);
@@ -5572,7 +5719,7 @@ String _workFailReason = '';
         _messages.add(spoken);
       });
       // 「|||」在他的主动消息里同样要拆成几条发，不能把分隔符露出来。
-      unawaited(_splitIntoSentences(spoken));
+      unawaited(_splitIntoSentences(spoken, awayUnread: true));
       _persistBudget();
       // 话题指纹：他真提到的那条料算"说过了"；找不到就退回第一条，
       // 宁可多记一条，也别让同一件事第二天又当成新料。
@@ -5786,6 +5933,7 @@ String _workFailReason = '';
 
   /// 打开某一段：换进当前对话，接着聊。
   Future<void> _loadSession(String id) async {
+    unawaited(_unread.read());
     final msgs = ChatStore.decodeRows(await ChatLibrary.rowsOf(id));
     if (!mounted) return;
     if (msgs.isEmpty) {
@@ -5837,6 +5985,7 @@ String _workFailReason = '';
     );
     if (ok != true || !mounted) return;
 
+    await _unread.read();
     final old = List<Message>.of(_messages);
     await _saveSessionSnapshot();
     await ChatStore.archive(old);
@@ -6136,9 +6285,14 @@ String _workFailReason = '';
 
   /// A person does not send one wall of text. If she used `|||`, deliver each
   /// part as its own message with a small pause in between.
-  Future<void> _splitIntoSentences(Message target) async {
+  Future<void> _splitIntoSentences(Message target, {bool awayUnread = false}) async {
     // 用户可能在回复途中「开始新会话」，这条消息已经不在列表里了。
     if (!_messages.contains(target)) return;
+    Future<void> noteUnread(Message message) async {
+      if (!awayUnread) return;
+      final bool changed = await _unread.noteAssistant(message.at, message.content);
+      if (changed && mounted) setState(() {});
+    }
     final parts = target.content
         .split('|||')
         .map((e) => e.trim())
@@ -6146,10 +6300,12 @@ String _workFailReason = '';
         .toList();
     if (parts.length <= 1) {
       target.content = parts.isEmpty ? target.content.trim() : parts.first;
+      await noteUnread(target);
       return;
     }
 
     target.content = parts.first;
+    await noteUnread(target);
     if (mounted) setState(() {});
     _scrollToEnd();
 
@@ -6158,7 +6314,9 @@ String _workFailReason = '';
       final wait = Duration(milliseconds: 700 + parts[i].length * 28);
       await Future<void>.delayed(wait);
       if (!mounted || !_messages.contains(target)) return;
-      setState(() => _messages.add(Message('assistant', parts[i])));
+      final Message part = Message('assistant', parts[i]);
+      setState(() => _messages.add(part));
+      await noteUnread(part);
       _scrollToEnd();
     }
     if (mounted) unawaited(ChatStore.save(_messages));
@@ -6889,6 +7047,8 @@ String _workFailReason = '';
       onOpenImage: _openImage,
       onOpenGame: _openGameById,
       controller: _scroll,
+      unreadStartAt: _unreadJumpAt,
+      unreadAnchorKey: _firstUnreadKey,
       avatarBase64: _settings?.avatar,
       userAvatarBase64: _settings?.userAvatar,
       glaze: _settings?.glazeAvatar ?? false,
@@ -9771,6 +9931,15 @@ $_saveDetail
                       ),
                     ),
                   ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.m),
+                child: Text(
+                  '你不在时，他真的说了话才会亮未读；点开会落到那句话的位置。'
+                  'ColorOS 支持时也显示桌面数字角标。不会为了让你点开，凭空冒一条消息。',
+                  key: const ValueKey<String>('settings-unread-note'),
+                  style: AppType.caption.copyWith(color: AppPalette.text3),
                 ),
               ),
               if (widget.inboxCount == 0 && _proactiveShareEnabled)

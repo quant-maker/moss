@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 699 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 708 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -236,6 +236,39 @@ webview 都是 `channel-error` / `MissingPluginException`），
   'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
+
+### 红点必须对应一句真实留言（v0.80.1）
+
+主人 12-17：「感觉没有点开的欲望，不太像真人，APP 右上角能不能来点红色未读」。
+角标不是止痛药：**不能造一条不存在的新消息让人点开**，更不能把网上抓到几条新闻
+当成 Moss 有话要说。真找他、定时提醒、离开时收到的回复才真正记未读。
+
+- `lib/companion/unread_messages.dart` 是唯一的账本（`KvStore`，key `moss.unread.v1`）：
+  `at + text` 对应一条真正写进对话的 assistant 消息；**只有 `away == true` 才加**。
+  顶部提示 `moss-unread-open`、数量 `moss-unread-count`、聊天里的
+  `chat-first-unread` 定位标记都用这一份，不要另算一套数。
+- `_noteHidden` / `_noteShown` 维护 `away`。回来先清桌面，应用内提示留着让他点。
+  **回复一句 / 点开定位 / 切会话 / 清空会话才 `read()`**。不是启动就把所有未读抹掉。
+- 发言统一在 `_splitIntoSentences(target, awayUnread: true)`：正常回复和主动发言都走它，
+  第一条和拆出来的后续每条只记一次。定时提醒在 `_pumpSchedules` 里单独记。
+  状态先存、历史合并后 `retainExisting` 只留还能找到正文时间戳的留言，绝不亮空心红点。
+- 长消息在 `UnreadItem` 构造时就截成 120 字摘要，别想靠 `fromJson` 才截——那样
+  提示长文本的原生通知栏和本地账本都会越写越大。
+- `restore()` 用 generation 防止异步旧存档覆盖刚读掉/新来的状态；
+  `_syncBadge` 看写入那一刻的 `away`，不能慢一拍把清掉的桌面红点又写上。
+- **自己的原生通道 `moss/badge`，不加插件**（`lib/launcher_badge*.dart` +
+  `LauncherBadge.kt`）。安卓没有通用的图标未读接口；ColorOS 的
+  `content://com.android.badge/badge` 调 `setAppBadgeCount`，extra 是
+  `app_badge_count`（核对 ShortcutBadger 的 OPPOHomeBader，旧版广播
+  `com.oppo.unsettledevent` 是后备）。manifest 加 provider 的可见性查询。
+  不支持的桌面明确返回 `ok: false`，不能宣称红点显示了；聊天本身绝不能因此发不出去。
+  体检 facts 里有「桌面角标」。Android 其他 ROM 没有一律可写的公开接口。
+- **纯本机没有云推送**：App 还活着（可在后台心跳）才能生成新的主动留言。
+  进程被杀、关机后的那段时间**不得假造未读**。真要"关了也准时有活"是另一条
+  后台执行/系统通知链路的活，不能拿角标掺过去。
+- 测试 `test/unread_messages_test.dart`：9 个（真实来源、重启、拆句、空心红点、
+  读写竞争、通道失败、UI 定位）。MaterialApp.builder 加了顶部提示，
+  用 `GlobalKey<NavigatorState>` 从设置等页面点回聊天第一句。
 
 ### 模型下载：一条线路不算路（v0.80.0）
 

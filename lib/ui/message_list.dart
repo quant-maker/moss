@@ -40,6 +40,8 @@ class MessageList extends StatelessWidget {
     this.glaze = false,
     this.selectionMode = false,
     this.selected = const <int>{},
+    this.unreadStartAt,
+    this.unreadAnchorKey,
     this.onToggleSelected,
     this.onStartSelection,
   });
@@ -64,6 +66,10 @@ class MessageList extends StatelessWidget {
   /// 多选模式：长按一条进来，之后点谁选谁，顶部那条栏负责复制。
   final bool selectionMode;
   final Set<int> selected;
+
+  /// 未读起点：用消息时间找，不要拿索引跨越载入历史后的列表。
+  final int? unreadStartAt;
+  final GlobalKey? unreadAnchorKey;
   final void Function(int index)? onToggleSelected;
   final void Function(int index)? onStartSelection;
 
@@ -191,6 +197,36 @@ class MessageList extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
+            if (unreadStartAt != null && m.at.millisecondsSinceEpoch == unreadStartAt)
+              Container(
+                key: unreadAnchorKey,
+                margin: const EdgeInsets.only(bottom: AppSpacing.s),
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
+                decoration: BoxDecoration(
+                  color: AppPalette.danger.withValues(alpha: .1),
+                  borderRadius: BorderRadius.circular(AppRadii.s),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Container(
+                      key: const ValueKey<String>('chat-unread-dot'),
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: AppPalette.danger,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.s),
+                    Text(
+                      '离开时他来找过你，从这句开始',
+                      key: const ValueKey<String>('chat-first-unread'),
+                      style: AppType.caption.copyWith(color: AppPalette.danger),
+                    ),
+                  ],
+                ),
+              ),
             if (showTime)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),

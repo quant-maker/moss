@@ -4,6 +4,10 @@
     <!-- 存图/存视频进相册：安卓 10 起用 MediaStore 不需要权限，10 以下要这个。 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29"/>
+    <queries>
+        <!-- 安卓 11 起包可见性：ColorOS 的角标内容提供者。 -->
+        <provider android:authorities="com.android.badge" />
+    </queries>
     <application
         android:label="Moss"
         android:extractNativeLibs="true"

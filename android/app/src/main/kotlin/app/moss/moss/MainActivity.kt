@@ -42,6 +42,17 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/tts")
             .setMethodCallHandler { call, result -> handleTts(call, result) }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/badge")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "set" -> {
+                        val count = call.argument<Number>("count")?.toInt() ?: 0
+                        result.success(LauncherBadge.set(applicationContext, count))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/diag")
             .setMethodCallHandler { call, result ->
                 if (call.method != "machine") {
@@ -126,6 +137,7 @@ class MainActivity : FlutterActivity() {
         facts["机型"] = "${Build.MANUFACTURER} ${Build.MODEL}"
         facts["系统"] = "Android ${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）"
         facts["ABI"] = Build.SUPPORTED_ABIS.joinToString(", ")
+        facts["桌面角标"] = LauncherBadge.describe(applicationContext)
 
         try {
             val page = Os.sysconf(OsConstants._SC_PAGESIZE)
