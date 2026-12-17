@@ -26,10 +26,8 @@ class UtfChars {
 
 void throwMessage(JNIEnv* env, const char* prefix, const std::string& detail) {
   std::string text = std::string(prefix) + detail;
-  jstring message = env->NewStringUTF(text.c_str());
   jclass error = env->FindClass("java/lang/IllegalStateException");
-  env->ThrowNew(error, message);
-  env->DeleteLocalRef(message);
+  env->ThrowNew(error, text.c_str());
   env->DeleteLocalRef(error);
 }
 
