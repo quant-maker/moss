@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 723 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 750 个用例，约 54 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -272,6 +272,31 @@ webview 都是 `channel-error` / `MissingPluginException`），
   **测试不能声称微信/SOUL 真发到了**：只有 mock channel 和内存通知，真机要实际验证。
 - `_plainChat` 只 user 角色单请求；提示词明说他只是写一段话、不是替主人做事的自传，
   不擅自称 Moss/替主人承诺。此处不要拼进情感伴侣里那些私人房间/朋友人设。
+
+### 本机 MNN 通知起草（预览分支；SDK 与 Dart mock 已测，真机尚未验收）
+
+- 默认仍是原来的在线模型；主人自己在通知页选「MNN 本机起草」才走本地。
+  这个选择仅用 `KvStore` 的 `moss.reply.engine.v1` 保存，不改主聊天、Settings 或迁移指纹。
+  失败不能把所选通知偷偷送给在线模型。
+- `LocalLlmModels` 目前只列 **Qwen3-0.6B-MNN**，纯文字。
+  采用 ModelScope → HF → 可选镜像按需补齐，`.part` 和错误的 JSON 不算就绪。
+  必需权重的官方大小是 413503970 B，文件完整也不表示模型可在当前运行时生成。
+- 链路是 Dart `local_llm` → Kotlin `LocalMnnBridge` → 自有薄 JNI →
+  MNN `Transformer::Llm`；不是 ONNX，不借 sherpa-onnx 的名字，也不假定存在 AAR/Flutter 插件。
+  给原生引擎完整 `config.json` 路径及 role/text 历史；每次生成完销毁实例。
+  只让选中的通知和主人自己的要求进 prompt，不混入其他通知或联系人对话。
+- `tools/prepare_mnn.sh` 拉 MNN 3.6.2 的官方运行库与同 tag 源码 ZIP，
+  SHA `7e3c6fb5225d3ccf22807ee641332669df34650d`，许可证真实文件名是 `LICENSE.txt`。
+  相关生成目录均被忽略；不要提交大模型或整套上游源码。SDK 九份 arm64 DSO 已实测 16KB 对齐。
+- AGP 顶层 `externalNativeBuild.cmake` 和 `defaultConfig.externalNativeBuild.cmake` 不是一类接口：
+  原生层避免任意猜测 arguments 写错 receiver，CMake 自行定位 android/mnn-src 与 android/mnn-android。
+  `defaultConfig.externalNativeBuild.cmake` 的 `abiFilters("arm64-v8a")` 明确本包只做 arm64；
+  不要为了绕过 32 位缺库换用另一套 SDK。
+  `isMinifyEnabled` / `isShrinkResources` 仍关闭，老 `extractNativeLibs` / legacy packaging 规则不变。
+- `LocalMnnBridge.status()` 只来自实际加载 MNN/llm/JNI，**不能证明模型成功生成了任何话**。
+  新增 Dart mock 与 UI 测试覆盖文件诊断、角色与路径、错误不回云、模型准备互斥及编辑后发送；
+  这里没有 Pocket/Gemma 的 MNN 成品，也不能把它们的文字回答当成已接入的多模态。
+  当前 750 项测试通过，不等同于 OPPO 的真实下载、加载、生成、延迟与回复质量已验证。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 
