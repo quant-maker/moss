@@ -67,6 +67,15 @@ class _MachineTileState extends State<MachineTile> {
         items.add(ProbeItem('超分运行时（onnx4j）', detail == '能加载', detail));
       }
 
+      final Object? camera = facts['can_take_photo'];
+      if (camera != null) {
+        items.add(ProbeItem(
+          '系统相机与拍照入口',
+          camera == true,
+          '${facts['系统相机'] ?? '查不到'}',
+        ));
+      }
+
       items.add(await probeWebView());
 
       // 模型文件：没有就没法离线说话。

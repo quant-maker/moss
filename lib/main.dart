@@ -114,6 +114,8 @@ import 'voice/vad.dart';
 import 'voice/local_asr_web.dart' if (dart.library.io) 'voice/local_asr_io.dart';
 import 'voice/local_tts_web.dart' if (dart.library.io) 'voice/local_tts_io.dart';
 import 'voice/system_tts.dart';
+import 'vision/camera_photo.dart';
+import 'vision/camera_request.dart';
 
 // Injected by tools/build-web.ps1 / build-apk.ps1 from the local launcher.
 const kInjectedKey = '__MOSS_KEY__';
@@ -1589,6 +1591,9 @@ bool _workFailedThisTurn = false;
 String _workFailReason = '';
   String? _pendingImage;
 
+  /// 每轮最多向主人请求开一次相机。拒绝也不能再连续弹一遍。
+  bool _cameraAskedThisTurn = false;
+
   /// 粘贴监听的取消函数（只有 web 真的需要）。
   void Function()? _cancelPaste;
 
@@ -2743,17 +2748,63 @@ String _workFailReason = '';
 
   // ---------------- image ----------------
 
-  Future<void> _pickImage(ImageSource source) async {
+  /// 相册仍旧只是选择待发送的图；相机多了返回结果，供 Agent 照实回话。
+  Future<CameraCaptureResult?> _pickImage(
+    ImageSource source, {
+    bool forMoss = false,
+    String purpose = '',
+  }) async {
     try {
-      final file = await ImagePicker().pickImage(source: source, maxWidth: 1280, imageQuality: 82);
-      if (file == null) return;
+      final file = forMoss
+          ? await takeCameraPhoto()
+          : await ImagePicker().pickImage(
+              source: source,
+              maxWidth: 1280,
+              imageQuality: 82,
+            );
+      if (file == null) {
+        return source == ImageSource.camera ? CameraCaptureResult.cancelled : null;
+      }
       final bytes = await file.readAsBytes();
+      if (!mounted) return null;
+      if (bytes.isEmpty || !isUsableImageBase64(base64Encode(bytes))) {
+        setState(() => _error = '这张照片读不出有效图像，没看成；可以重拍一张。');
+        return CameraCaptureResult.failed;
+      }
       debugPrint('[moss] img pick name=${file.name} bytes=${bytes.length} magic=${_hexHead(bytes)} mime=${_mimeOfBytes(bytes)}');
-      setState(() => _pendingImage = base64Encode(bytes));
+      final b64 = base64Encode(bytes);
+      if (forMoss) {
+        // 这一轮还没结束，_send 会把这张图排进队，这一轮收尾自动接着发。
+        // 不把图片塞进当前 tool 的文本，也不允许助手凭空描述它的内容。
+        _send('我按你的请求拍了一张（$purpose），请看这张图再回答。', b64);
+      } else {
+        setState(() => _pendingImage = b64);
+      }
+      return CameraCaptureResult.captured;
     } catch (e) {
-      setState(() => _error = '选图失败：$e');
+      if (mounted) {
+        setState(() => _error = source == ImageSource.camera
+            ? friendlyCameraError(e)
+            : '选图失败：$e');
+      }
+      return source == ImageSource.camera ? CameraCaptureResult.failed : null;
     }
   }
+
+  /// 相机流程的注入缝：测试里用 XFile 内存图片，不开你电脑的摄像头。
+  /// 模拟的是「这一轮正在生成」；图片必须排队，不能打断那一轮。
+  @visibleForTesting
+  Future<String> debugCameraToolForTesting(String purpose) async {
+    _busy = true;
+    try {
+      return await _execTool('take_photo', <String, dynamic>{'purpose': purpose});
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @visibleForTesting
+  List<QueuedSay> get debugCameraQueue => _queue.items;
 
   void _openUpscale() {
     Navigator.of(context).push<void>(
@@ -2925,6 +2976,27 @@ String _workFailReason = '';
             'id': {'type': 'string', 'description': '要删的作品 id'},
           },
           'required': ['id'],
+        },
+      },
+    },
+    {
+      'type': 'function',
+      'function': {
+        'name': 'take_photo',
+        'description': '看看主人此时眼前的东西。比如主人说「调动摄像头」「看看这里是什么」「帮我看这个屏幕/这个东西」。'
+            '调用会先由主人确认，再打开系统后置相机，由主人自己按快门；你只申请这一张，'
+            '不能后台拍摄、不能自动连拍。拍完图片会作为下一轮真实输入，'
+            '不要在这一轮猜画面内容、不要假装已经看懂了。主人拒绝或没拍成，就直说没看成；'
+            '一轮只申请一次，不能反复打开相机。若主人已发了照片，用 find_reference 看它，不必再拍。',
+        'parameters': {
+          'type': 'object',
+          'properties': {
+            'purpose': {
+              'type': 'string',
+              'description': '你想看哪一件具体的东西，例如「看看桌面上这块电路板是什么型号」',
+            },
+          },
+          'required': <String>[],
         },
       },
     },
@@ -3357,7 +3429,9 @@ String _workFailReason = '';
       kWritingRules,
       if (_worksLine.isNotEmpty) _worksLine,
       '你可以调用这些工具：'
-          '① search_web 上网搜（问到现在的事、某个人/公司/产品的近况、你拿不准的新闻，先搜再答，'
+          '他能让你调动摄像头看眼前：take_photo 会向主人说清想看什么，经过他确认才打开系统相机，'
+           '由他自己按快门。照片回来之前绝不能假装看见；他拒绝或从相机返回，就说这次没看成。'
+           '① search_web 上网搜（问到现在的事、某个人/公司/产品的近况、你拿不准的新闻，先搜再答，'
           '只给关键词）；② fetch_url 抓网页正文（搜到链接想细看、或对方给了链接时用，别凭空猜网页内容）；'
           '② remember 把值得长期记住的事记下来（对方的偏好、约定、正在做的项目、重要经历），'
           '一条一句话，不要记流水账；'
@@ -3419,23 +3493,24 @@ String _workFailReason = '';
     ].where((x) => x.isNotEmpty).join('\n\n');
   }
 
-  Future<void> _send([String? override]) async {
+  Future<void> _send([String? override, String? capturedImage]) async {
     final text = (override ?? _input.text).trim();
     final s = _settings;
-    if (text.isEmpty && _pendingImage == null) return;
+    if (text.isEmpty && capturedImage == null && _pendingImage == null) return;
     if (s == null || s.apiKey.isEmpty || s.baseUrl.isEmpty || s.model.isEmpty) {
       setState(() => _error = '先在右上角设置里填 Base URL、API Key 和模型名');
       return;
     }
     if (_busy) {
       // 不打断他，也不吞掉这句话：排着，等他这轮完事接着说。
-      _enqueue(text, _pendingImage);
+      _enqueue(text, capturedImage ?? _pendingImage);
       return;
     }
     // 发送按钮抢走焦点的话，回车/下一步还能接着打字。
     final bool keepFocus = _composerFocus.hasFocus;
 
-    final image = _pendingImage;
+    final image = capturedImage ?? _pendingImage;
+    if (image == null) _cameraAskedThisTurn = false;
     if (image != null) {
       var decoded = const <int>[];
       try {
@@ -3918,6 +3993,42 @@ String _workFailReason = '';
   }
 
   Future<String> _execTool(String name, Map<String, dynamic> args) async {
+    if (name == 'take_photo') {
+      if (!mounted) return '对话已经离开，不能打开相机。';
+      if (_hiddenAt != null) {
+        return '主人现在没在看页面，所以不会调起摄像头；等他回来、明确点头才拍。';
+      }
+      if (_cameraAskedThisTurn) {
+        return '这一轮已经问过一次相机了，不能再缠着主人开。等下一轮真实照片。';
+      }
+      _cameraAskedThisTurn = true;
+      final String purpose = cameraPurpose((args['purpose'] ?? '').toString());
+      final bool confirmed = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => CameraConsentDialog(purpose: purpose),
+          ) ??
+          false;
+      if (!mounted) return '对话已经离开，没有拍摄。';
+      if (!confirmed) {
+        return '主人选择「这次不看」，没有打开相机。照实说这次没看成，别假称有画面。';
+      }
+      final CameraCaptureResult? result = await _pickImage(
+        ImageSource.camera,
+        forMoss: true,
+        purpose: purpose,
+      );
+      switch (result) {
+        case CameraCaptureResult.captured:
+          return '主人已明确同意并拍完这一张，图片已真实读到并排进下一条。'
+              '你现在还不知道它的内容，不要先描述、不要判断；简短说等照片过来再看。';
+        case CameraCaptureResult.cancelled:
+          return '主人从相机返回，没有留下照片。你没有看到新的画面，不要编、不要再自动打开。';
+        case CameraCaptureResult.failed:
+        case null:
+          return '相机没打开或这张图读不出来，原因已显示给主人。不许说看到了，可以让他重拍或从相册选。';
+      }
+    }
     if (mounted) {
       setState(() {
         _phase = phaseForTool(name);

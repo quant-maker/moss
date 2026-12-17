@@ -8,10 +8,16 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.80.1';
+const String kMossVersion = '0.80.2';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes = <({String version, String note})>[
+  (
+    version: '0.80.2',
+    note: '以前你要给我看眼前的什么，只能自己拍好发过来。现在你说「调动摄像头」「帮我看看这个东西」，'
+        '我会先讲清想看什么，再请你点一下。接着打开的是系统相机，由你自己对准、按快门，只开这一次。'
+        '照片回来我就接着看；你不让拍、从相机退回、权限没给，我就照实说这次没看，不能空口编出画面。',
+  ),
   (
     version: '0.80.1',
     note: '你不在的时候，我真的给你留了话，才会有一颗未读红点，不会凭空拿条新闻钓你点开。'

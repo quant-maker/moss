@@ -158,6 +158,25 @@ class MainActivity : FlutterActivity() {
             facts["WebView"] = "查不到：${e.message}"
         }
 
+        // 相机：插件已经在 PluginBootstrap 里。这里探的是镜头和系统拍照 Activity，
+        // 不是只看看 ImagePicker 的类在不在。
+        try {
+            val cameraFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+            val activity = packageManager.queryIntentActivities(
+                Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE), 0,
+            ).isNotEmpty()
+            val available = cameraFeature || activity
+            facts["can_take_photo"] = available
+            facts["系统相机"] = if (available) {
+                "有镜头和系统拍照入口；主人点快门才拍一张"
+            } else {
+                "没找到镜头或系统拍照应用；可以先从相册选图"
+            }
+        } catch (e: Throwable) {
+            facts["can_take_photo"] = false
+            facts["系统相机"] = "查不到：${e.message}"
+        }
+
         try {
             val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED

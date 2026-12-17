@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 708 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 715 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -236,6 +236,28 @@ webview 都是 `channel-error` / `MissingPluginException`），
   'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
+
+### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
+
+12-17 主人要求让 Moss 调动摄像头。原来聊天里已经有拍照按钮，缺的是 Agent 主动调用。
+**不是把按钮再画一遍，也不是有调用名就等于看见照片。**
+
+- 工具 `take_photo(purpose)`：先 `CameraConsentDialog` 说明用途，
+  经 `camera-confirm` 才开系统相机；`camera-cancel` 就不开。同一意图
+  `_cameraAskedThisTurn` 只问一次；`_hiddenAt != null` 时不自动调起。
+- `lib/vision/camera_photo.dart`：**默认 web，if(dart.library.io) 才是 io**，别写反。
+  两版都要暴露 `cameraPhotoForTesting`，否则 analyze 会按 web 查不到。
+  IO 用已有的 `image_picker` 后置相机；web 不假装有真实相机。
+- 拍到后读真实 bytes，再过 `isUsableImageBase64`；取消/空文件/坏图不发。
+  Agent 分开说拍到、没拍、坏图，不能把工具已调用写成“我已看到”。
+- 正在这轮回复时，`_send([override, capturedImage])` 把真实图片连同 prompt 排队，
+  当前轮结束 `_flushQueue()` 接到下一轮，继续 `planImage()`。
+  第二参数是**位置参数**，不是 named parameter；忙时不能只排文字不排图。
+- 不加插件：`ImagePickerPlugin` 本来就在 `PluginBootstrap`。manifest 新增
+  `CAMERA` 和 `camera.any required=false`。体检 `can_take_photo` 真查镜头和
+  `ACTION_IMAGE_CAPTURE` 的 Activity，不是只看类在不在。
+- `test/camera_request_test.dart` 7 个，XFile.fromData 内存照片，不开电脑摄像头。
+  `debugCameraToolForTesting` 模拟 busy，验证图片字节排队而不是只有“我拍了”。
 
 ### 红点必须对应一句真实留言（v0.80.1）
 
