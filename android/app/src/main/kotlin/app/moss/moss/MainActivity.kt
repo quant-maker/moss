@@ -42,6 +42,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/tts")
             .setMethodCallHandler { call, result -> handleTts(call, result) }
 
+        // 聊天软件：通知使用权必须由主人在系统设置里主动开启。
+        // 不申请无障碍，不读屏幕。草稿仍由主人在应用里预览并确认。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/replies")
+            .setMethodCallHandler { call, result -> ChatReplies.handle(this, call, result) }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/badge")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -137,6 +142,15 @@ class MainActivity : FlutterActivity() {
         facts["机型"] = "${Build.MANUFACTURER} ${Build.MODEL}"
         facts["系统"] = "Android ${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）"
         facts["ABI"] = Build.SUPPORTED_ABIS.joinToString(", ")
+        val repliesGranted = ChatReplies.granted(this)
+        facts["chat_reply_access"] = repliesGranted && ChatReplies.connected
+        facts["聊天通知读取"] = if (!repliesGranted) {
+            "还没开：顶栏更多 → 手机行动 → 去系统开启通知使用权（只限微信/QQ/TIM/SOUL）"
+        } else if (!ChatReplies.connected) {
+            "开关已开，服务还没接上：回手机行动里刷新；没有就别反复重装"
+        } else {
+            "已开，只接收微信/QQ/TIM/SOUL；发送前仍由主人确认"
+        }
         facts["桌面角标"] = LauncherBadge.describe(applicationContext)
 
         try {

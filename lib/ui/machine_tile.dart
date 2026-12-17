@@ -76,6 +76,12 @@ class _MachineTileState extends State<MachineTile> {
         ));
       }
 
+      final Object? replyAccess = facts['chat_reply_access'];
+      if (replyAccess != null) {
+        items.add(ProbeItem('聊天通知读取', replyAccess == true,
+            '${facts['聊天通知读取'] ?? '还没授权'}'));
+      }
+
       items.add(await probeWebView());
 
       // 模型文件：没有就没法离线说话。

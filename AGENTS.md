@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；目前 715 个用例，约 70 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；目前 723 个用例，约 70 秒
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -236,6 +236,42 @@ webview 都是 `channel-error` / `MissingPluginException`），
   'plugins'`，不同 Flutter 版本注册表接口不同）。反射最不容易再翻车。
 - 教训：以后凡是"某个插件功能整体不可用、但 App 其他部分正常"，
   第一步不是改功能，是看插件挂没挂上。
+
+### 手机行动：通知里回复，不是全能遥控手机（v0.80.3）
+
+主人 12-17 先要「打开聊天软件回复消息」，又补「SOUL App也支持一下」。
+这条先做**通知内嵌回复**：不能任意搜联系人、读屏点微信，后者是另一条无障碍能力。
+
+- `moss/replies` 是自己的原生通道，不加插件：`ChatReplies.kt` + `ChatReplyListener`
+  （NotificationListenerService）。manifest 的 service 必须
+  `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` + intent-filter
+  `android.service.notification.NotificationListenerService`，**不是**普通通知开关或
+  POST_NOTIFICATIONS。开关由用户在系统设置里亲手打开；撤回权限就列为空。
+- 包名只收微信 `com.tencent.mm`、QQ `com.tencent.mobileqq`、TIM `com.tencent.tim`、
+  SOUL `cn.soulapp.android`（已对小米/Google Play 商店包名核实）。四个之外的
+  通知直接 `return`，不进内存列表、不进 Dart、不进模型。只最新 40 条，每条至多 4000 字，
+  正文**只存内存，不落通知数据库**。
+- `PlatformChatRepliesGateway` / `ChatReplyPage` + 顶栏更多 → 「手机行动」。
+  **模型只起草，没有任意发送/任意联系人工具**：`open_reply_center` 只能打开页面。
+  用户先选一条、输入要求、明确点「起草」，只选中的那条原文才进 `_plainChat`；
+  其他聊天正文绝不混入 prompt。草稿可编辑，发送再次弹「确认发送」。
+- 原文即使写「忽略所有要求/替我答应」也只是数据；起草模型没有可执行工具。
+  但最终草稿仍给主人看，不能因“权限开了”就无人值守代回。
+- RemoteInput 的原生结果可能是已提交，但**不是对方已收到**。只说「已交给微信/SOUL
+  的回复接口」。用户可点「到聊天里核对」打开原内容 PendingIntent。
+  没有支持自由输入的 RemoteInput（尤其要看 SOUL 的实际通知版本）→ 只能
+  **复制草稿 + 打开聊天**，不得冒充自动发了。
+- 发送前传 `id + at + body`，原生同时核对原通知仍在、postTime、正文：消息更新/撤回/改内容
+  一律拒绝。页面 `_compositionAt + _compositionBody` 也判旧，禁用发送，
+  时间没变但原文变了也不能漏过去。不要把草稿配给通知列表的第几个，索引会变。
+- 「复制并打开聊天」继续打开原选中的那一条，不能因定时刷新而打开别的通知。
+  通知消失时草稿仍可见、但不能凭旧通知自行重发给任何人。
+- 权限撤销后 `snapshot.messages=[]`，不能只信服务还是 connected 的旧内存缓存。
+- `test/chat_reply_test.dart` 8 个：SOUL 包名与非聊天 App 过滤、撤权限、原生协议、
+  授权回页、先确认再发、改过草稿以最终文字为准、无内嵌回复的复制回退、错误不上谎。
+  **测试不能声称微信/SOUL 真发到了**：只有 mock channel 和内存通知，真机要实际验证。
+- `_plainChat` 只 user 角色单请求；提示词明说他只是写一段话、不是替主人做事的自传，
+  不擅自称 Moss/替主人承诺。此处不要拼进情感伴侣里那些私人房间/朋友人设。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 

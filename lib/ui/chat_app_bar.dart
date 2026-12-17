@@ -29,6 +29,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onSettings,
     this.onMultiSelect,
     this.onHistory,
+    this.onReplies,
   });
 
   static const double height = 68;
@@ -63,6 +64,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   /// 历史会话：翻回以前那几段接着聊。
   final VoidCallback? onHistory;
+  final VoidCallback? onReplies;
 
   // 68 is the **content** height. Scaffold's `primary: true` path adds the
   // status-bar inset on top, so this widget must stay `primary`.
@@ -152,6 +154,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
                 onConsole: onConsole,
                 onMultiSelect: onMultiSelect,
                 onNewChat: onNewChat,
+          onReplies: onReplies,
                 onSettings: onSettings,
                 comfyOnline: comfyOnline,
                 onHistory: onHistory,
@@ -312,6 +315,7 @@ class _MoreMenu extends StatelessWidget {
     required this.onSettings,
     required this.comfyOnline,
     this.onHistory,
+    this.onReplies,
   });
 
   final VoidCallback onFootprints;
@@ -323,6 +327,7 @@ class _MoreMenu extends StatelessWidget {
   final VoidCallback onSettings;
   final bool? comfyOnline;
   final VoidCallback? onHistory;
+  final VoidCallback? onReplies;
 
   @override
   Widget build(BuildContext context) {
@@ -345,6 +350,8 @@ class _MoreMenu extends StatelessWidget {
             onMultiSelect?.call();
           case 'history':
             onHistory?.call();
+          case 'replies':
+            onReplies?.call();
           case 'new':
             onNewChat();
           case 'settings':
@@ -352,6 +359,11 @@ class _MoreMenu extends StatelessWidget {
         }
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+        if (onReplies != null)
+          PopupMenuItem<String>(
+            value: 'replies',
+            child: _MenuRow(icon: Icons.chat_bubble_outline, label: '手机行动'),
+          ),
         PopupMenuItem<String>(
           value: 'footprints',
           child: _MenuRow(icon: Icons.auto_stories_outlined, label: '他的足迹'),

@@ -10,6 +10,10 @@
     <queries>
         <!-- 安卓 11 起包可见性：ColorOS 的角标内容提供者。 -->
         <provider android:authorities="com.android.badge" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.tim" />
+        <package android:name="cn.soulapp.android" />
     </queries>
     <application
         android:label="Moss"
@@ -45,6 +49,15 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <service
+            android:name=".ChatReplyListener"
+            android:label="Moss 聊天回复"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
