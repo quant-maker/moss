@@ -47,6 +47,10 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/replies")
             .setMethodCallHandler { call, result -> ChatReplies.handle(this, call, result) }
 
+        // 本地 MNN 仅用于文字草稿，不注册为 Flutter 插件。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/local_llm")
+            .setMethodCallHandler { call, result -> LocalMnnBridge.handle(call, result) }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/badge")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -142,6 +146,12 @@ class MainActivity : FlutterActivity() {
         facts["机型"] = "${Build.MANUFACTURER} ${Build.MODEL}"
         facts["系统"] = "Android ${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）"
         facts["ABI"] = Build.SUPPORTED_ABIS.joinToString(", ")
+        // 这行只验证 MNN / llm / 自有 JNI 能否加载；**不代表模型已能生成**。
+        try {
+            facts["mnn_native"] = LocalMnnBridge.status()
+        } catch (e: Throwable) {
+            facts["mnn_native"] = "加载失败：${e.message ?: e.javaClass.simpleName}"
+        }
         val repliesGranted = ChatReplies.granted(this)
         facts["chat_reply_access"] = repliesGranted && ChatReplies.connected
         facts["聊天通知读取"] = if (!repliesGranted) {

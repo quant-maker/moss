@@ -82,9 +82,15 @@ class _MachineTileState extends State<MachineTile> {
             '${facts['聊天通知读取'] ?? '还没授权'}'));
       }
 
-      items.add(await probeWebView());
+      final Object? localLlm = facts['mnn_native'];
+      if (localLlm != null) {
+        final String detail = '$localLlm';
+        items.add(ProbeItem('本机文字推理库（MNN）',
+            detail == 'MNN 与 llm 原生库可以加载', detail));
+      }
 
-      // 模型文件：没有就没法离线说话。
+      items.add(await probeWebView());
+      // 原生库检查合格，不等于模型已生成。模型文件及权限各自检查。
       for (final ({String label, String sub, String file, String fix}) m
           in const <({String label, String sub, String file, String fix})>[
         (label: '离线识别·Dolphin', sub: 'asr_dolphin', file: 'model.int8.onnx', fix: 'asr_dolphin'),

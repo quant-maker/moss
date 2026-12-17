@@ -50,3 +50,8 @@ error.txt
 web/drift_worker.js.deps
 web/drift_worker.js.map
 
+# MNN runtime, matching public headers and downloaded package (not source).
+android/mnn-src/
+android/mnn-android/
+android/mnn-runtime.zip
+

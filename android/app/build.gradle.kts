@@ -8,6 +8,21 @@ plugins {
 android {
     namespace = "app.moss.moss"
     compileSdk = flutter.compileSdkVersion
+
+    // A thin JNI around MNN, not the full chat app.
+    externalNativeBuild {
+        cmake {
+            path("src/main/cpp/CMakeLists.txt")
+            arguments(
+                "-DMNN_DEP_DIR=${rootDir.path}/mnn-android",
+                "-DMNN_SRC_DIR=${rootDir.path}/mnn-src",
+                "-DANDROID_STL=c++_shared",
+                "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+            )
+        }
+    }
+
+    sourceSets.getByName("main").jniLibs.srcDir("${rootDir.path}/mnn-android")
     ndkVersion = "27.0.12077973"
 
     compileOptions {

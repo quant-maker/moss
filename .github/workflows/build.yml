@@ -40,6 +40,10 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Prepare MNN for local text replies
+        shell: bash
+        run: bash tools/prepare_mnn.sh
+
       - name: Prepare Android SDK
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -240,6 +244,8 @@ jobs:
 
   release:
     name: Publish release
+    # needs 必须包含 macOS；但实验分支只验构建，绝不发布成正式版本。
+    if: startsWith(github.ref, 'refs/tags/v')
     # macOS 也必须在列表里：漏了它，发布这一步会先去下载产物，
     # 能不能拿到 moss-macos.zip 全看那边跑得快不快（v0.64.0 就是这么丢的）。
     needs: [android, web, macos]
