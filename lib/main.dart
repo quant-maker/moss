@@ -49,6 +49,8 @@ import 'companion/proactive_context.dart';
 import 'companion/unread_messages.dart';
 import 'device/chat_reply.dart';
 import 'device/chat_reply_page.dart';
+import 'device/reply_composer.dart';
+import 'device/reply_engine_preference.dart';
 import 'companion/transcript.dart';
 import 'companion/turn_status.dart';
 import 'companion/changelog.dart';
@@ -1447,18 +1449,30 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   /// 手机行动页。打开它不等于获得权限，更不等于已经发出消息。
   Future<void> _openReplies() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => ChatReplyPage(
-          gateway: PlatformChatRepliesGateway(),
-          onDraft: _draftChatReply,
+    try {
+      final ReplyEngineKind engine = await ReplyEnginePreference.read();
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatReplyPage(
+            gateway: PlatformChatRepliesGateway(),
+            initialEngine: engine,
+            onEngineChanged: ReplyEnginePreference.write,
+            onDraft: _draftChatReply,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      _snack('确认起草方式时出了点问题：$e');
+    }
   }
 
   /// 只有主人在通知页选定的那条原文会进入这个请求，其他通知不会过来。
   Future<String> _draftChatReply(ChatReplyMessage message, String instruction) async {
+    if (await ReplyEnginePreference.read() == ReplyEngineKind.localMnn) {
+      // 本机路径失败就是失败，不能偷着把这条通知发到在线模型。
+      return composeLocalReply(message, instruction);
+    }
     final Settings? settings = _settings;
     if (settings == null || settings.apiKey.trim().isEmpty || settings.model.trim().isEmpty) {
       throw StateError('还没配好模型和 Key：填好后才能起草，消息不会自动发出去。');

@@ -6,6 +6,16 @@ import 'package:flutter/services.dart';
 
 import '../ui/tokens.dart';
 import 'chat_reply.dart';
+import 'local_llm.dart';
+import 'local_llm_models.dart';
+import 'local_model_panel.dart';
+import 'reply_engine_preference.dart';
+
+typedef LocalModelPreparation = Future<LocalLlmInspection> Function({
+  LocalLlmProgressCallback? onProgress,
+});
+typedef LocalLibraryStatus = Future<String> Function();
+typedef ReplyEngineChanged = Future<void> Function(ReplyEngineKind kind);
 
 /// 只留下可直接发送的正文，不留下「以下是回复」等元话。
 String cleanReplyDraft(String raw) {
@@ -27,10 +37,22 @@ typedef ChatDraftGenerator = Future<String> Function(
 
 /// 主人自己选哪条、决定怎么回；模型只起草，不能自己发送。
 class ChatReplyPage extends StatefulWidget {
-  const ChatReplyPage({super.key, required this.gateway, required this.onDraft});
+  const ChatReplyPage({
+    super.key,
+    required this.gateway,
+    required this.onDraft,
+    this.initialEngine = ReplyEngineKind.online,
+    this.prepareLocal = LocalLlmModels.ensure,
+    this.libraryStatus = LocalLlmEngine.status,
+    this.onEngineChanged = ReplyEnginePreference.write,
+  });
 
   final ChatReplyGateway gateway;
   final ChatDraftGenerator onDraft;
+  final ReplyEngineKind initialEngine;
+  final LocalModelPreparation prepareLocal;
+  final LocalLibraryStatus libraryStatus;
+  final ReplyEngineChanged onEngineChanged;
 
   @override
   State<ChatReplyPage> createState() => _ChatReplyPageState();
@@ -48,13 +70,20 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   bool _sending = false;
   String _error = '';
   String _notice = '';
+  late ReplyEngineKind _engine;
+  LocalLlmInspection? _localInspection;
+  LocalLlmPreparationProgress? _localProgress;
+  String _localLibrary = '';
+  bool _localBusy = false;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
+    _engine = widget.initialEngine;
+    if (_engine == ReplyEngineKind.localMnn) unawaited(_prepareLocal());
     WidgetsBinding.instance.addObserver(this);
-    _draft.addListener(_compositionStarted);
+    _draft.addListener(_draftContentChanged);
     unawaited(_load());
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!_refreshing && !_drafting && !_sending) unawaited(_load());
@@ -65,7 +94,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   void dispose() {
     _timer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    _draft.removeListener(_compositionStarted);
+    _draft.removeListener(_draftContentChanged);
     _instruction.dispose();
     _draft.dispose();
     super.dispose();
@@ -118,6 +147,60 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
     });
   }
 
+  void _draftContentChanged() {
+    _compositionStarted();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _chooseEngine(ReplyEngineKind? kind) async {
+    if (kind == null || kind == _engine || _localBusy || _drafting || _sending) return;
+    setState(() {
+      _engine = kind;
+      _localProgress = null;
+      _error = '';
+      if (kind == ReplyEngineKind.localMnn) {
+        _localInspection = null;
+        _localLibrary = '';
+      }
+    });
+    if (kind == ReplyEngineKind.localMnn) unawaited(_prepareLocal());
+    try {
+      await widget.onEngineChanged(kind);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  Future<void> _prepareLocal() async {
+    if (_localBusy || _drafting || _sending) return;
+    setState(() {
+      _localBusy = true;
+      _localProgress = null;
+      _error = '';
+    });
+    try {
+      // 文件准备与 native 库检测并行，不能用“某件下载完了”代替两种都齐备。
+      final List<Object> results = await Future.wait<Object>([
+        widget.prepareLocal(onProgress: _localPreparationProgress),
+        widget.libraryStatus(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _localInspection = results[0] as LocalLlmInspection;
+        _localLibrary = results[1] as String;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      _localBusy = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _localPreparationProgress(LocalLlmPreparationProgress progress) {
+    if (mounted) setState(() => _localProgress = progress);
+  }
+
   void _compositionStarted() {
     final ChatReplyMessage? selected = _selected;
     if (selected != null && _compositionAt == null && _draft.text.trim().isNotEmpty) {
@@ -131,7 +214,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
 
   Future<void> _draftReply() async {
     final ChatReplyMessage? target = _selected;
-    if (target == null || _drafting || _sending) return;
+    if (target == null || _localBusy || _drafting || _sending) return;
     setState(() {
       _drafting = true;
       _error = '';
@@ -160,7 +243,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   Future<void> _confirmSend() async {
     final ChatReplyMessage? target = _selected;
     final String text = _draft.text.trim();
-    if (target == null || text.isEmpty || _stale || _sending || !target.canReply) return;
+    if (target == null || text.isEmpty || _stale || _drafting || _sending || !target.canReply) return;
     setState(() => _sending = true);
     try {
       final sent = await showDialog<bool>(
@@ -336,6 +419,35 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text('回复：${message.label}', style: AppType.body),
+            if (!kIsWeb) ...[
+              const SizedBox(height: AppSpacing.s),
+              DropdownButton<ReplyEngineKind>(
+                key: const ValueKey<String>('reply-engine'),
+                value: _engine,
+                isExpanded: true,
+                onChanged: _localBusy || _drafting || _sending ? null : _chooseEngine,
+                items: const <DropdownMenuItem<ReplyEngineKind>>[
+                  DropdownMenuItem<ReplyEngineKind>(
+                    key: ValueKey<String>('reply-engine-online'),
+                    value: ReplyEngineKind.online,
+                    child: Text('当前在线模型'),
+                  ),
+                  DropdownMenuItem<ReplyEngineKind>(
+                    key: ValueKey<String>('reply-engine-local'),
+                    value: ReplyEngineKind.localMnn,
+                    child: Text('MNN 本机起草（按需要下载）'),
+                  ),
+                ],
+              ),
+              if (_engine == ReplyEngineKind.localMnn)
+                LocalModelPanel(
+                  inspection: _localInspection,
+                  libraryStatus: _localLibrary,
+                  downloading: _localBusy,
+                  onDownload: _drafting || _sending ? null : _prepareLocal,
+                  progress: _localProgress,
+                ),
+            ],
             const SizedBox(height: AppSpacing.s),
             SelectableText(message.body, style: AppType.caption.copyWith(color: AppPalette.text2)),
             const SizedBox(height: AppSpacing.m),
@@ -353,7 +465,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
               alignment: Alignment.centerRight,
               child: OutlinedButton.icon(
                 key: const ValueKey<String>('reply-draft'),
-                onPressed: _drafting || _sending ? null : _draftReply,
+                onPressed: _localBusy || _drafting || _sending ? null : _draftReply,
                 icon: _drafting
                     ? const SizedBox(
                         width: 14,
@@ -388,7 +500,9 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
                 if (message.canReply)
                   FilledButton.icon(
                     key: const ValueKey<String>('reply-send'),
-                    onPressed: _draft.text.trim().isEmpty || _stale || _sending ? null : _confirmSend,
+                    onPressed: _draft.text.trim().isEmpty || _stale || _drafting || _sending
+                        ? null
+                        : _confirmSend,
                     icon: const Icon(Icons.send_outlined, size: 17),
                     label: Text(_stale ? '先重新起草' : '发送'),
                   )
