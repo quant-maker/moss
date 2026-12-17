@@ -13,12 +13,6 @@ android {
     externalNativeBuild {
         cmake {
             path("src/main/cpp/CMakeLists.txt")
-            arguments += listOf(
-                "-DMNN_DEP_DIR=${rootDir.path}/mnn-android",
-                "-DMNN_SRC_DIR=${rootDir.path}/mnn-src",
-                "-DANDROID_STL=c++_shared",
-                "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-            )
         }
     }
 
