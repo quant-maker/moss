@@ -8,7 +8,7 @@ ZIP="$ROOT/android/mnn-runtime.zip"
 HEADERS="$ROOT/android/mnn-headers.zip"
 
 needed=0
-for file in transformers/llm/engine/include/llm/llm.hpp include/MNN/expr/Expr.hpp LICENSE; do
+for file in transformers/llm/engine/include/llm/llm.hpp include/MNN/expr/Expr.hpp LICENSE.txt; do
   [ -f "$SRC/$file" ] || needed=1
 done
 
@@ -55,7 +55,7 @@ unzip -q -j -o "$ZIP" 'mnn_3.6.2_android_armv7_armv8_cpu_opencl_vulkan/arm64-v8a
 for file in \
   'transformers/llm/engine/include/llm/llm.hpp' \
   'include/MNN/expr/Expr.hpp' \
-  'LICENSE'; do
+  'LICENSE.txt'; do
   if [ ! -f "$SRC/$file" ]; then
     echo "Missing pinned MNN header/license: $file" >&2
     exit 1
@@ -69,6 +69,6 @@ for file in libMNN.so libllm.so libc++_shared.so; do
 done
 
 mkdir -p "$ROOT/assets/vendor/mnn"
-cp "$SRC/LICENSE" "$ROOT/assets/vendor/mnn/LICENSE"
+cp "$SRC/LICENSE.txt" "$ROOT/assets/vendor/mnn/LICENSE.txt"
 
 echo "MNN native dependencies ready: $actual"
