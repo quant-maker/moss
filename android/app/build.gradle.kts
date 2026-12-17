@@ -84,6 +84,11 @@ android {
         versionName = (project.findProperty("versionName") as String?) ?: flutter.versionName
         // Ship only the ABI real phones use; armeabi-v7a + x86_64 add ~48 MB.
         ndk { abiFilters += listOf("arm64-v8a") }
+        externalNativeBuild {
+            cmake {
+                abiFilters("arm64-v8a")
+            }
+        }
     }
 
     // 钥匙库文件名跟着项目改了，但别名和口令仍是当年建它时的 feiyu——

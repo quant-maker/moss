@@ -6,23 +6,46 @@
 #include <vector>
 
 #include "llm/llm.hpp"
+#include "moss_utf.hpp"
 
 namespace {
 
 class UtfChars {
  public:
   UtfChars(JNIEnv* env, jstring value) : env_(env), value_(value) {
-    if (value_ != nullptr) chars_ = env_->GetStringUTFChars(value_, nullptr);
+    if (value_ != nullptr) {
+      length_ = env_->GetStringLength(value_);
+      if (length_ > 0) chars_ = env_->GetStringChars(value_, nullptr);
+    }
   }
   ~UtfChars() {
-    if (chars_ != nullptr) env_->ReleaseStringUTFChars(value_, chars_);
+    if (chars_ != nullptr) env_->ReleaseStringChars(value_, chars_);
   }
-  const char* get() const { return chars_ == nullptr ? "" : chars_; }
+  const char* get() const {
+    if (!converted_) {
+      if (chars_ != nullptr) {
+        const auto* first = reinterpret_cast<const char16_t*>(chars_);
+        text_ = moss::toUtf8(std::u16string(first, first + length_));
+      }
+      converted_ = true;
+    }
+    return text_.c_str();
+  }
  private:
   JNIEnv* env_;
   jstring value_;
-  const char* chars_ = nullptr;
+  const jchar* chars_ = nullptr;
+  jsize length_ = 0;
+  mutable bool converted_ = false;
+  mutable std::string text_;
 };
+
+jstring newString(JNIEnv* env, const std::string& text) {
+  static_assert(sizeof(jchar) == sizeof(char16_t), "JNI strings require 16-bit units");
+  const std::u16string utf16 = moss::toUtf16(text);
+  return env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
+                        static_cast<jsize>(utf16.size()));
+}
 
 void throwMessage(JNIEnv* env, const char* prefix, const std::string& detail) {
   std::string text = std::string(prefix) + detail;
@@ -96,7 +119,7 @@ Java_app_moss_moss_LocalMnnBridge_generate(
     model->response(history, &output, nullptr, limit);
     const std::string text = output.str();
     if (text.empty()) throw std::runtime_error("模型没有生成文字");
-    return env->NewStringUTF(text.c_str());
+    return newString(env, text);
   } catch (const std::exception& e) {
     throwMessage(env, "本机起草失败：", e.what());
   } catch (...) {
@@ -107,5 +130,5 @@ Java_app_moss_moss_LocalMnnBridge_generate(
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_moss_moss_LocalMnnBridge_libraryStatus(JNIEnv* env, jclass) {
-  return env->NewStringUTF("MNN 与 llm 原生库可以加载");
+  return newString(env, "MNN 与 llm 原生库可以加载");
 }
