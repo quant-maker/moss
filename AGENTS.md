@@ -273,7 +273,7 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - `_plainChat` 只 user 角色单请求；提示词明说他只是写一段话、不是替主人做事的自传，
   不擅自称 Moss/替主人承诺。此处不要拼进情感伴侣里那些私人房间/朋友人设。
 
-### 本机 MNN 通知起草（预览分支；SDK 与 Dart mock 已测，真机尚未验收）
+### 本机 MNN 通知起草试用（v0.80.4）
 
 - 默认仍是原来的在线模型；主人自己在通知页选「MNN 本机起草」才走本地。
   这个选择仅用 `KvStore` 的 `moss.reply.engine.v1` 保存，不改主聊天、Settings 或迁移指纹。
@@ -297,6 +297,8 @@ webview 都是 `channel-error` / `MissingPluginException`），
   新增 Dart mock 与 UI 测试覆盖文件诊断、角色与路径、错误不回云、模型准备互斥及编辑后发送；
   这里没有 Pocket/Gemma 的 MNN 成品，也不能把它们的文字回答当成已接入的多模态。
   当前 750 项测试通过，不等同于 OPPO 的真实下载、加载、生成、延迟与回复质量已验证。
+  Android C++/Kotlin 已真实编译，APK 静态验包 18/18 arm64 库、16KB 对齐、
+  JNI 导出与动态依赖通过；这些只证明构建和包内结构，不证明 OPPO 真机已经生成。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 
