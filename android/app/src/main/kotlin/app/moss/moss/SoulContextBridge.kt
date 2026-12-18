@@ -393,8 +393,8 @@ class SoulContextListener : AccessibilityService() {
             return
         }
         try {
-            val source = if (event.type == AccessibilityEvent.TYPE_VIEW_CLICKED) event.source else null
-            SoulContextBridge.acceptWindow(rootInActiveWindow, event.type, source)
+            val source = if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) event.source else null
+            SoulContextBridge.acceptWindow(rootInActiveWindow, event.eventType, source)
         } catch (e: Throwable) {
             // A missing/transient node must not turn into an imagined conversation.
             SoulContextBridge.noteWindowError(e)
