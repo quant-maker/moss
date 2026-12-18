@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 750 个用例，约 54 秒
+& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 767 个用例
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -299,6 +299,40 @@ webview 都是 `channel-error` / `MissingPluginException`），
   当前 750 项测试通过，不等同于 OPPO 的真实下载、加载、生成、延迟与回复质量已验证。
   Android C++/Kotlin 已真实编译，APK 静态验包 18/18 arm64 库、16KB 对齐、
   JNI 导出与动态依赖通过；这些只证明构建和包内结构，不证明 OPPO 真机已经生成。
+
+### SOUL 单会话可见上下文（原型，未验收）
+
+这条线做的是**主人明确授权的当前屏幕可见内容**，不是自动拉取 SOUL 全账号聊天历史。可见文字不一定标明发言者，不确定身份的地方就保留未知，不能编作主人或对方说过。
+- 入口在「手机行动 → SOUL 会话上下文（试用）」。`moss/soul_context` 是自己的通道，
+  不加 Flutter 插件，不改变原 `moss/replies` 通知监听和 13 个插件。
+  系统无障碍必须由主人手动授权；普通通知权限不能当授权屏幕读取的替代品。
+- `SoulContextListener` 只限 `cn.soulapp.android`。`SoulContextBridge.begin()` 要求
+  开启同意、会话显示名、无障碍权限和本次 CaptureScope。60 秒后停止；停止不等于自动清空。
+  权限中断、失配、当前窗口切换或 onUnbind 都使这次采集失效；
+  不得以 stop(false) 保留的最近合法快照冒充当前窗口。
+- **每条采集必须有点按确认**。先打开指定会话，再点其中的一条消息/可见内容。
+  只接受有效 `TYPE_VIEW_CLICKED` 来源，不能用任意 content/state change、accessibility focus
+  或 SOUL 联系人列表中的同名条目代替。来源必须有可见 text/description，且非 editable/password；
+  root 还必须精确包含所选页名。焦点和气泡左右位置都不构成“你是谁”的证据。
+- 递归最多 450 个节点，每份可见文本最多 4000 字。editable/password 整棵子树跳过；
+  不按普通聊天中是否出现“密码”删除真实对话。只读取 text/contentDescription/className/viewId/屏幕矩形与路径，
+  不抓 URI、图片、录音或屏幕字节。`attachment_hint` 只是控件提示，不表示看见/听见附件。
+- `SoulContextSnapshot` / `SoulVisibleNode` 的具体来源保留为 `soul_accessibility`，
+  `direction` 始终保持 `unknown`。**禁止仅凭气泡左右、姓名或节点类型推断本人和对方。**
+  `capturedAt` 仅是读取时间，不是这句话作者的发送时间。重复文本不因为内容相同就删。
+  JSON 再经过一层 `isPassword || isEditable` 过滤，敏感节点不进入存档。错误类型或伪造 source 必须报错。
+- 权限、活动状态、是否仍有目标节点分别判断；`isReadable` 需要 ok/granted/capturing/active 且无错误。
+  当前采集与此前保存的旧快照分开标记。别把原生节点的个数直接当作消息条数。
+  表单会话名与现在读到的目标不一致时，不混入原快照、联系人列表或别人的讲话。
+- 本机保留由主人显式点击，使用 KvStore（不走自己的 SharedPreferences），保存前重新核对真快照；
+  已有另一段会话要覆盖时先询问，不自动合并。stop → clear 只停本次采集、清原生快照及 SOUL 专用存档键，
+  不抹掉微信通知、模型目录、Moss 主聊天或其他联系人内容。Web 和其他桌面平台明确不支持，不伪造替代实现。
+- SOUL 的最近 50 条同步、PC/手机互通是官方自身能力，**不是可供任意第三方读取的私聊 SDK**。
+  未确认官方私有历史全量 API 时，不假装有；更不绕过访问控制、解密数据库或读取 CAPTCHA/密码框。
+  可见节点不足时报告不能建立可靠会话上下文，不能用通知文字冒充完整历史。
+- 目前 767 个 Dart/Widget/mock 测试通过；临时 Kotlin stub 编译通过。
+  这些不代表真实 SOUL 无障碍页面可读、真正 Android 打包无问题或主人会话已被读取。
+  还需要 CI 的真实 AAPT/SDK 验证，以及 OPPO 上点选一段会话验证时间、节点与身份暴露范围。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 
