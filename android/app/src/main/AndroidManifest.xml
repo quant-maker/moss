@@ -62,7 +62,7 @@
         <service
             android:name=".SoulContextListener"
             android:label="Moss · SOUL 会话读取"
-            android:description="只在主人主动开启时读取所选 SOUL 会话可见文字，不自动点击或发送。"
+            android:description="@string/soul_context_service_description"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:description="只在你主动开启并点一下目标会话的可见内容后，读取该会话可见文字，忽略输入框和密码；不自动点击或发送消息。"
+    android:description="@string/soul_context_accessibility_description"
     android:packageNames="cn.soulapp.android"
     android:accessibilityEventTypes="typeViewClicked|typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
