@@ -58,6 +58,20 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+        <!-- 与通知读取分开：必须由主人在系统中手动打开，且仅监听 SOUL。 -->
+        <service
+            android:name=".SoulContextListener"
+            android:label="Moss · SOUL 会话读取"
+            android:description="只在主人主动开启时读取所选 SOUL 会话可见文字，不自动点击或发送。"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/soul_context_accessibility" />
+        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

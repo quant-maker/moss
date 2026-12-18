@@ -10,6 +10,7 @@ import 'local_llm.dart';
 import 'local_llm_models.dart';
 import 'local_model_panel.dart';
 import 'reply_engine_preference.dart';
+import 'soul_context_page.dart';
 
 typedef LocalModelPreparation = Future<LocalLlmInspection> Function({
   LocalLlmProgressCallback? onProgress,
@@ -530,7 +531,20 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('手机行动 · 回复聊天')),
+      appBar: AppBar(
+        title: const Text('手机行动 · 回复聊天'),
+        actions: <Widget>[
+          if (!kIsWeb)
+            IconButton(
+              key: const ValueKey<String>('soul-context-open'),
+              tooltip: 'SOUL 会话上下文（试用）',
+              icon: const Icon(Icons.forum_outlined),
+              onPressed: () => unawaited(Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(builder: (_) => const SoulContextPage()),
+              )),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.m),

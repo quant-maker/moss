@@ -51,6 +51,10 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/local_llm")
             .setMethodCallHandler { call, result -> LocalMnnBridge.handle(call, result) }
 
+        // 只在主人主动开启一次 SOUL 采集范围后才读取；不是新增 Flutter 插件。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/soul_context")
+            .setMethodCallHandler { call, result -> SoulContextBridge.handle(this, call, result) }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/badge")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
