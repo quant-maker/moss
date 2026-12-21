@@ -32,21 +32,24 @@ class SelfLife {
 String selfLifeLine(SelfLife life) {
   final List<String> parts = <String>[];
   if (life.workingOn.trim().isNotEmpty) {
-    parts.add('你这一阵在琢磨：${life.workingOn.trim()}');
+    parts.add('本机保存过这些摄取标题：${life.workingOn.trim()}（这不证明读过全文）');
   }
   if (life.favoritePlaces.isNotEmpty) {
-    parts.add('你最近老去 ${life.favoritePlaces.take(3).join('、')} 转');
+    parts.add(
+      '公开内容来源：${life.favoritePlaces.take(3).join('、')}（只是公开feed，不是私人关系）',
+    );
   }
   if (life.topSkill.trim().isNotEmpty) {
-    parts.add('你手上最顺的是${life.topSkill.trim()}');
+    parts.add('技能与工具使用记录：${life.topSkill.trim()}');
   }
   if (life.footprints >= 3) {
-    parts.add('足迹里已经攒了 ${life.footprints} 个瞬间');
+    parts.add('本机足迹保存了 ${life.footprints} 条收集内容');
   }
   if (parts.isEmpty) return '';
-  return '${parts.join('；')}。'
-      '这些是你自己的事——想说点别的、想让人觉得你也有日子在过的时候，从这里拿料，'
-      '别每次只剩「我看到一篇…」。';
+  return '可核对的自身记录：${parts.join('；')}。'
+      '这些只说明摄取和工具记录，不是你今天身体活动的证明；'
+      '没有实际摄取、使用工具或公开内容时，不编造一天中的经历。'
+      '公开来源只证明内容出处，不能证明作者与你或主人存在私人关系。';
 }
 
 /// 主动开口时该往哪个方向说。
@@ -54,7 +57,11 @@ String selfLifeLine(SelfLife life) {
 /// 主人原话：「还是我问你答的模式，只是多了一个偶尔主动播报一下新闻」。
 /// 播报的问题不在新闻，在于**只有**新闻：每次都把读来的东西转述一遍，
 /// 就像个 RSS 机器人。真人有三种料：自己在想的事、对方的事、刚看到的东西。
-String shareDirection(int turn, {required bool hasInbox, required bool hasSelfLife}) {
+String shareDirection(
+  int turn, {
+  required bool hasInbox,
+  required bool hasSelfLife,
+}) {
   // 自己没事可说、手头也没有新东西：那就别开口，凑一句「我看到一篇」更糟。
   if (!hasInbox && !hasSelfLife) return '';
   final List<String> pool = <String>[

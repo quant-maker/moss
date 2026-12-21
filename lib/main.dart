@@ -62,6 +62,7 @@ import 'companion/memory_index.dart';
 import 'companion/writing.dart';
 import 'companion/fetch_fallback.dart';
 import 'companion/self_life.dart';
+import 'companion/owner_context.dart';
 import 'companion/share_policy.dart';
 import 'companion/voice.dart';
 import 'companion/initiative_budget.dart';
@@ -3357,6 +3358,16 @@ String _workFailReason = '';
   }
 
   /// 最近几轮他自己的话（旧→新），用来数「是不是又在面试」。
+  OwnerTopic? _ownerTopic() {
+    final utterances = <OwnerUtterance>[
+      for (final Message m in _messages)
+        if (m.role == 'user' && m.content.trim().isNotEmpty)
+          (text: m.content, at: m.at),
+    ];
+    return latestOwnerTopic(utterances);
+  }
+
+  /// 最近几轮他自己的话（旧→新），用来数「是不是又在面试」。
   String _voiceNudgeLine() {
     final List<String> mine = <String>[
       for (final Message m in _messages)
@@ -3378,57 +3389,72 @@ String _workFailReason = '';
     }
     final DateTime now = DateTime.now();
     final StringBuffer buf = StringBuffer(
-      '你是按「心跳」活着的：每隔几分钟你会醒一下，自己出去逛 HN、V2EX、华尔街见闻，'
-      '看看有什么新鲜的，碰到眼熟的名字会留意，觉得有意思就记进「足迹」。'
-      '心跳让你的时间连续地往前走——不是只有对方说话你才存在。'
-      '心跳是本地计时器，只在 App 开着时跳；App 被关掉的那段是睡着的，'
-      '所以别答应「我今晚一定找你」这种做不到的事。',
+      '主动开口由本地心跳检查提供机会。按现有节奏获取公开信息、'
+      '留下本机足迹，并把真实新内容带给你；这些检查只在 App 运行时发生。'
+      '不要把它们说成醒来、出门或睡觉，也别答应做不到的事。',
     );
     final DateTime? beat = _heart.lastBeatAt;
     if (beat != null) {
-      buf.write('最近一次心跳：${shortStamp(beat)}（${humanGap(now.difference(beat))}）。');
+      buf.write(
+        '最近一次心跳：${shortStamp(beat)}（${humanGap(now.difference(beat))}）。',
+      );
     }
     buf.write('今天已经心跳 ${_heart.beatsToday} 次。');
-    buf.write('你现在：${activityAt(now)}。');
-    if (_heart.lastNote.trim().isNotEmpty) {
-      final browse = _heart.lastBrowseAt;
-      final age = browse == null ? '' : '（${humanGap(now.difference(browse))}）';
-      buf.write('上次出门逛到：${_heart.lastNote}$age。');
+    final String lastNote = _heart.lastNote.trim();
+    if (lastNote.isNotEmpty) {
+      buf.write(
+        '本机会留下最近公开内容摄取：$lastNote。'
+        '这里能确认的是摄取的标题，不表示读完了正文。',
+      );
+    } else {
+      buf.write('目前没有可核对的最近公开内容摄取记录，别编造刚去过哪里。');
     }
     final familiar = _heart.familiar.take(3).toList();
     if (familiar.isNotEmpty) {
-      buf.write('你在这几个地方常看到同一批人：'
-          '${familiar.map((v) => '${v.source} 的 ${v.name}').join('、')}，'
-          '可以顺口提，但别编造和他们的对话。');
+      buf.write(
+        '公开来源中出现过的作者：'
+        '${familiar.map((v) => '${v.source} 的 ${v.name}').join('、')}。'
+        '这些名字仅来自公开内容，不能证明你或他认识作者，也不能当作共同朋友的依据。',
+      );
     }
     final int night = HeartbeatState.isNight(now) ? 1 : 0;
     final int unanswered = _unansweredRuns();
-    buf.write('想说话就说，不用等对方先开口；没有次数、没有间隔——什么时候说、说多少，'
-        '你自己掂量。掂量的依据是感觉，不是规则：他多久没应你、他刚才的语气、'
-        '你心里到底有没有东西想说。');
-    buf.write('你现在的感觉：'
-        '${moodLine(unanswered: unanswered, night: night == 1, lastReplyAt: _lastInteraction, now: now)}。');
+    final DateTime? lastUserAt = _ownerTopic()?.at;
+    buf.write(
+      '是否开口，按真实的对话和实际获得的材料判断，'
+      '不把间隔或时钟当作情绪或身体状态的证据。',
+    );
+    buf.write(
+      '当前交互状况：'
+      '${moodLine(unanswered: unanswered, night: night == 1, lastReplyAt: lastUserAt, now: now)}。',
+    );
     if (unanswered > 0 && unanswered < 3) {
-      buf.write('他没接的时候你不会追问「在吗」「你怎么不理我」，'
-          '要么自己找点事做，要么换一件真的想说的事。');
+      buf.write(
+        '他没接的时候你不会追问「在吗」「你怎么不理我」，'
+        '要么自己找点事做，要么换一件真的想说的事。',
+      );
     }
     if (night == 1) buf.write('现在是深夜，你会比白天轻一点、慢一点。');
-    if (_lastInteraction != null &&
-        now.difference(_lastInteraction!) < const Duration(minutes: 2)) {
-      buf.write('他刚说完话，先接他的话，别急着转成自己的分享。');
+    if (lastUserAt != null &&
+        now.difference(lastUserAt).inSeconds.abs() < 120) {
+      buf.write('最近一条真实用户消息刚到，先接他的话，别急着转成自己的分享。');
     }
     final DateTime? lastShareAt = _heart.lastShareAt;
     if (lastShareAt != null) {
-      buf.write('你上次主动说话是${shortStamp(lastShareAt)}'
-          '（${humanGap(now.difference(lastShareAt))}）。');
+      buf.write(
+        '你上次主动说话是${shortStamp(lastShareAt)}'
+        '（${humanGap(now.difference(lastShareAt))}）。',
+      );
     }
     final String? status = _lastInitiativeStatus;
     if (status != null && status.trim().isNotEmpty) {
       buf.write('最近一次主动的结果：$status。');
     }
-    buf.write('对方问「你怎么不主动找我」时，就按这些回答（心跳、你逛到了什么、'
-        '你当时的感受），别反问他指的是哪种主动；也不要把没说出口的念头说成已经找过他了。'
-        '对方想立刻看效果，让他去 设置 → 记忆与会话 → 主动开口 点「现在试一次」。');
+    buf.write(
+      '对方问「你怎么不主动找我」时，就按这些回答（心跳、你逛到了什么、'
+      '你当时的感受），别反问他指的是哪种主动；也不要把没说出口的念头说成已经找过他了。'
+      '对方想立刻看效果，让他去 设置 → 记忆与会话 → 主动开口 点「现在试一次」。',
+    );
     return buf.toString();
   }
 
@@ -3440,7 +3466,7 @@ String _workFailReason = '';
           '平常闲聊：一次 1~2 句，短；想说的多就分 2~3 条发，用 ||| 隔开，不要编号、不要小标题。',
       '但他真问一件事（非要查的东西、要你说清来龙去脉、给了链接让你看）：别一两句打发，'
           '把关键的数、时间、地点、谁说的讲出来，3~4 句讲完。也别写成报告——还是在聊天。',
-      '真人聊天是这样的（这一条最重要，做不到就还是机器人）：'
+      '真人聊天是这样的（这一条最重要）：'
           '① 有来有回，但不必每句都接他的问题——可以只接情绪，可以顺着自己的思路往下说，'
           '也可以回一句「嗯，那确实」就完了；'
           '② 大部分时候在说具体的东西（哪件小事、哪句话、你当时什么反应），不是给结论；'
@@ -3452,7 +3478,7 @@ String _workFailReason = '';
       '可以这样（同一个问题的两种回答，体会差别）：'
           '他问「你会不会觉得我话少」——'
           '像机器人：这要看你指哪方面？是希望我多说一点，还是我哪里没接住？'
-          '像人：话是少，但你说话不敷衍，我习惯了。||| 倒是你昨晚那句「算了」，我到现在还没缓过来。',
+          '像人：话是少，但你说话不敷衍。不用另外补一件你没说过的事。',
       '允许不完整：说半句、只回「嗯」、突然跳到自己想到的事，都行。'
           '如果没把握就直说"我不确定"，别硬编。',
       '重试、换镜像、换地址这些是你自己的活，别拿来问主人'
@@ -5319,7 +5345,7 @@ String _workFailReason = '';
   /// 他最近说过的几句话，用来判断一条料对不对得上当下的谈话。
   String _recentTalk() {
     final List<Message> tail = _messages
-        .where((m) => m.content.trim().isNotEmpty)
+        .where((m) => m.role == 'user' && m.content.trim().isNotEmpty)
         .toList();
     final start = tail.length <= 6 ? 0 : tail.length - 6;
     return tail.sublist(start).map((m) => m.content).join(' ');
@@ -5592,7 +5618,16 @@ String _workFailReason = '';
   }) {
     final bool hot = quietFor < const Duration(minutes: 6);
     final bool drifting = quietFor < const Duration(minutes: 12);
-    final buffer = StringBuffer('你刚自己逛了一圈（心跳）。\n');
+    final String lastNote = _heart.lastNote.trim();
+    final buffer = StringBuffer('这是一次本地心跳检查。\n');
+    if (lastNote.isNotEmpty) {
+      buffer.writeln(
+        '本机最近保存的公开内容摄取：$lastNote。'
+        '这条记录只证明收到过标题，不等于读过全文。',
+      );
+    } else {
+      buffer.writeln('目前没有可核对的最近公开内容摄取记录，没有“刚去了哪里”的经历可说。');
+    }
     buffer.writeln(heartbeatSituation(quietFor));
     // 材料放最后、只放对得上的那条；以前一上来就是五条带链接的清单，
     // 他当然只会念清单（0.76 改掉：先说自己的事）。
@@ -5602,42 +5637,37 @@ String _workFailReason = '';
         buffer.writeln('- ${item.title}（${item.source}）：${item.url}');
       }
     } else if (!drifting && _inbox.items.isNotEmpty) {
-      buffer.writeln(
-        '\n（外面的事今天先不用提：要么已经说过一条，要么这会儿不该说新闻。）',
-      );
+      buffer.writeln('\n（外面的事今天先不用提：要么已经说过一条，要么这会儿不该说新闻。）');
     }
-    final voices = _heart.familiar.take(3).toList();
-    if (voices.isNotEmpty) {
-      buffer.writeln(
-        '\n眼熟的名字：${voices.map((v) => '${v.source} 的 ${v.name}（第 ${v.count} 次见到）').join('、')}。'
-        '顺口提一句「又看到你」那种可以，但别编造和他们的对话。',
-      );
-    }
+    // The owner topic is selected solely from real role=user messages.
+    final OwnerTopic? ownerTopic = _ownerTopic();
     // 别每次都只剩「我看到一篇」：先自己的事，再他的事，最后才是外面的事。
     final SpeakKind kind = pickSpeakKind(
       spokenToday: _proactiveToday,
       hasSelfLife: _selfLifeLine().isNotEmpty,
-      hasAboutHim: (_heart.familiar.isNotEmpty || _footprints.length >= 3),
+      hasAboutHim: ownerTopic != null,
       linkAvailable: material.isNotEmpty,
     );
     final String direction = speakKindDirection(kind);
     if (direction.isNotEmpty) buffer.writeln('\n这一轮往这儿说：$direction');
+    if (kind == SpeakKind.aboutHim) {
+      final String ownerHint = ownerConversationHint(ownerTopic);
+      if (ownerHint.isNotEmpty) buffer.writeln('\n$ownerHint');
+    }
     final String self = _selfLifeLine();
     if (self.isNotEmpty) buffer.writeln('\n$self');
-    buffer
-      ..writeln('\n你现在：${activityAt(DateTime.now())}。')
-      ..writeln('可以顺口说一句自己在干嘛，但别每次都说。');
-    final String feeling = moodLine(
+    final DateTime now = DateTime.now();
+    final String interactionState = moodLine(
       unanswered: _unansweredRuns(),
-      night: HeartbeatState.isNight(DateTime.now()),
-      lastReplyAt: _lastInteraction,
-      now: DateTime.now(),
+      night: HeartbeatState.isNight(now),
+      lastReplyAt: ownerTopic?.at,
+      now: now,
     );
     buffer
-      ..writeln('\n你现在的感觉：$feeling。')
-      ..writeln('先别急着写，先问自己一句：这会儿说，合适吗？')
+      ..writeln('当前交互状况：$interactionState。')
+      ..writeln('先依据真实交互记录和材料判断是否开口。')
       ..writeln('他正接你的话、你手上又有想说的 → 说。')
-      ..writeln('已经连说几句没人接、或者你自己也提不起兴致、或者困了 → 那就先不说，只回 SILENCE。')
+      ..writeln('已经连说几句没人接、或者没有真实素材 → 那就先不说，只回 SILENCE。')
       ..writeln('\n分享的是世界发生了什么，不是你想买什么；别用"我想要"给一句话收尾。')
       ..writeln(
         '\n要是决定说：这是你自己想说话，不是在回答他。写成一条微信那样的话，'
@@ -5650,7 +5680,7 @@ String _workFailReason = '';
       buffer.writeln(
         hot
             ? '\n注意：他刚说完话，你们还在聊同一件事。要开口就顺着这件事说，'
-                '别把帖子、新闻、刚看到的东西搬进来——那是另起一摊，很不是时候。'
+                  '别把帖子、新闻、刚看到的东西搬进来——那是另起一摊，很不是时候。'
             : '\n注意：话头还热着。要开口就顺着刚才那件事往下，别换台。',
       );
     }

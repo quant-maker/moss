@@ -45,7 +45,8 @@ Set<String> topicShingles(String title) {
     }
   }
   final out = <String>{};
-  for (final token in buffer.toString().split(RegExp(r'\s+')).where((t) => t.isNotEmpty)) {
+  for (final token
+      in buffer.toString().split(RegExp(r'\s+')).where((t) => t.isNotEmpty)) {
     final hasCjk = token.runes.any((r) => r >= 0x4E00 && r <= 0x9FFF);
     if (hasCjk) {
       final chars = token.runes.map(String.fromCharCode).toList();
@@ -170,8 +171,8 @@ SpeakKind pickSpeakKind({
 String speakKindDirection(SpeakKind kind) {
   switch (kind) {
     case SpeakKind.selfLife:
-      return '这一轮说你自己这边的事——你在琢磨什么、卡在哪、今天干了什么蠢事。'
-          '别提你读到的东西。';
+      return '这一轮可以从真实摄取的标题、工具及技能记录里挑一点。'
+          '不要编造身体作息，也不要把摄取标题说成已经读完正文。';
     case SpeakKind.aboutHim:
       return '这一轮说他那边的事——他最近提过的、你后来想到的角度，'
           '或者记忆里那件旧事。不是复述他的话，是你自己的想法。';

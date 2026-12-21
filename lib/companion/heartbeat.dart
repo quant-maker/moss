@@ -17,11 +17,10 @@ Duration nextBeatDelay(Random rng, {bool afterFailure = false}) {
   return Duration(minutes: 3 + rng.nextInt(6));
 }
 
-/// Her read on the situation, in plain words.
-///
-/// Nothing here is a rule she has to obey — it is how the moment feels, which
-/// is what actually decides whether she speaks. Kept as a pure function so the
-/// wording cannot drift away from the facts it describes.
+/// Observable conversation circumstances, not manufactured emotion or bodily life.
+/// [lastReplyAt] must come from an actual role=user message timestamp, not
+/// from focus, assistant posting, or the presence bookkeeping. The generic
+/// name and parameters remain public API; return only evidence from inputs.
 String moodLine({
   required int unanswered,
   required bool night,
@@ -29,19 +28,19 @@ String moodLine({
   required DateTime now,
 }) {
   if (unanswered >= 3) {
-    return '心里有点讪讪的——你连说了 $unanswered 句他还没接，你会自己收着点';
+    return '已有 $unanswered 条主动消息没有用户回应；不再追问，不把沉默解释为冷落';
   }
-  if (unanswered == 2) return '两条都没人接，你有点想缩回去';
-  if (unanswered == 1) return '你刚说了一句，还在等他回';
-  final Duration? gap =
-      lastReplyAt == null ? null : now.difference(lastReplyAt);
-  if (gap == null) return '你还不太知道他今天什么节奏';
-  if (gap.inSeconds < 120) return '聊得正热，你话会多一点';
-  if (gap.inMinutes < 45) return '他刚走开一会儿，你自己待着';
-  if (gap.inHours < 3) return '他有一阵没出声了，你偶尔会往他那边看一眼';
-  if (gap.inHours < 12) return '安静了挺久，你有点想他，但也过得挺好';
-  if (night) return '很晚了，你有点困，不太想吵他';
-  return '他好像很久没来了，你会想他，但不会一直追问';
+  if (unanswered == 2) return '已有两条主动消息没有用户回应，不必继续主动开口';
+  if (unanswered == 1) return '已有一条主动消息还没有用户回应；不知道对方是否已经看到';
+  final Duration? gap = lastReplyAt == null
+      ? null
+      : now.difference(lastReplyAt);
+  if (gap == null) return '没有可核对的用户最近互动时间，不要假装熟悉';
+  if (gap.isNegative) return '用户消息记录晚于当前时钟，不能据此推断距离或情绪';
+  if (gap.inSeconds < 120) return '刚收到真实用户的新消息，要顺着他的话';
+  if (gap.inMinutes < 45) return '距上一条用户消息不久；没有新的互动记录，不猜对方在做什么';
+  if (night) return '现在本地时间很晚；没有新互动时可以保持安静，不把时钟当作身体或情绪状态的证据';
+  return '距上一条用户消息已有一段时间；不把间隔等同于想念，也不猜测对方在做什么';
 }
 
 /// What she is up to right now, in her own words.
@@ -83,11 +82,11 @@ class KnownVoice {
   DateTime lastAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'name': name,
-        'source': source,
-        'count': count,
-        'lastAt': lastAt.toIso8601String(),
-      };
+    'name': name,
+    'source': source,
+    'count': count,
+    'lastAt': lastAt.toIso8601String(),
+  };
 
   static KnownVoice? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -124,9 +123,9 @@ class HeartbeatState {
     List<String>? toldTopics,
     this.lastNote = '',
     Map<String, KnownVoice>? voices,
-  })  : day = day ?? _midnight(DateTime.now()),
-        toldTopics = toldTopics ?? <String>[],
-        voices = voices ?? <String, KnownVoice>{};
+  }) : day = day ?? _midnight(DateTime.now()),
+       toldTopics = toldTopics ?? <String>[],
+       voices = voices ?? <String, KnownVoice>{};
 
   static const String key = 'moss.heartbeat.v1';
 
@@ -189,11 +188,7 @@ class HeartbeatState {
   ///
   /// [topic] 是带链接那一条的话题指纹；没带链接就传空串。
   /// 如果上一条带链接的话他还没接，就算一次"没被接"，两次后冷却两天。
-  void noteSpoken(
-    DateTime now, {
-    required bool withLink,
-    String topic = '',
-  }) {
+  void noteSpoken(DateTime now, {required bool withLink, String topic = ''}) {
     rollDay(now);
     lastShareAt = now;
     sharesToday += 1;
@@ -265,22 +260,22 @@ class HeartbeatState {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'lastBeatAt': lastBeatAt?.toIso8601String(),
-        'lastBrowseAt': lastBrowseAt?.toIso8601String(),
-        'lastShareAt': lastShareAt?.toIso8601String(),
-        'lastFootprintAt': lastFootprintAt?.toIso8601String(),
-        'day': day.toIso8601String(),
-        'beatsToday': beatsToday,
-        'sharesToday': sharesToday,
-        'sharesTonight': sharesTonight,
-        'linksToday': linksToday,
-        'shareAwaitingReply': shareAwaitingReply,
-        'ignoredStreak': ignoredStreak,
-        'coolShareUntil': coolShareUntil?.toIso8601String(),
-        'toldTopics': toldTopics,
-        'lastNote': lastNote,
-        'voices': voices.values.map((v) => v.toJson()).toList(),
-      };
+    'lastBeatAt': lastBeatAt?.toIso8601String(),
+    'lastBrowseAt': lastBrowseAt?.toIso8601String(),
+    'lastShareAt': lastShareAt?.toIso8601String(),
+    'lastFootprintAt': lastFootprintAt?.toIso8601String(),
+    'day': day.toIso8601String(),
+    'beatsToday': beatsToday,
+    'sharesToday': sharesToday,
+    'sharesTonight': sharesTonight,
+    'linksToday': linksToday,
+    'shareAwaitingReply': shareAwaitingReply,
+    'ignoredStreak': ignoredStreak,
+    'coolShareUntil': coolShareUntil?.toIso8601String(),
+    'toldTopics': toldTopics,
+    'lastNote': lastNote,
+    'voices': voices.values.map((v) => v.toJson()).toList(),
+  };
 
   static HeartbeatState fromJson(Map<String, dynamic> j) {
     final voices = <String, KnownVoice>{};
@@ -295,8 +290,9 @@ class HeartbeatState {
       lastBeatAt: DateTime.tryParse((j['lastBeatAt'] ?? '').toString()),
       lastBrowseAt: DateTime.tryParse((j['lastBrowseAt'] ?? '').toString()),
       lastShareAt: DateTime.tryParse((j['lastShareAt'] ?? '').toString()),
-      lastFootprintAt:
-          DateTime.tryParse((j['lastFootprintAt'] ?? '').toString()),
+      lastFootprintAt: DateTime.tryParse(
+        (j['lastFootprintAt'] ?? '').toString(),
+      ),
       day: DateTime.tryParse((j['day'] ?? '').toString()),
       beatsToday: _intOf(j['beatsToday']),
       sharesToday: _intOf(j['sharesToday']),
@@ -304,13 +300,12 @@ class HeartbeatState {
       linksToday: _intOf(j['linksToday']),
       shareAwaitingReply: j['shareAwaitingReply'] == true,
       ignoredStreak: _intOf(j['ignoredStreak']),
-      coolShareUntil:
-          DateTime.tryParse((j['coolShareUntil'] ?? '').toString()),
+      coolShareUntil: DateTime.tryParse((j['coolShareUntil'] ?? '').toString()),
       toldTopics: (j['toldTopics'] is List)
           ? (j['toldTopics'] as List)
-              .map((e) => e.toString().trim())
-              .where((e) => e.isNotEmpty)
-              .toList()
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
           : <String>[],
       lastNote: (j['lastNote'] ?? '').toString(),
       voices: voices,

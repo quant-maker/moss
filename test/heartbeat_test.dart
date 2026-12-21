@@ -21,70 +21,86 @@ void main() {
     });
   });
 
-  group('moodLine', () {
+  group('moodLine 只报告已观测交互状况', () {
     final now = DateTime(2026, 11, 27, 15, 0);
 
-    test('没人接的时候会自己收着', () {
+    test('连续多条未被回应时报告事实，不把沉默解释成冷落', () {
       final line = moodLine(
         unanswered: 4,
         night: false,
         lastReplyAt: now.subtract(const Duration(hours: 2)),
         now: now,
       );
-      expect(line, contains('讪讪'));
-      expect(line, contains('收着'));
+      expect(line, contains('已有 4 条主动消息没有用户回应'));
+      expect(line, contains('不再追问'));
+      expect(line, isNot(contains('讪讪')));
     });
 
-    test('刚说完一句是在等，不是被无视', () {
-      expect(
-        moodLine(
-          unanswered: 1,
-          night: false,
-          lastReplyAt: now.subtract(const Duration(minutes: 3)),
-          now: now,
-        ),
-        contains('等他回'),
+    test('只有一条未回应时不替主人判断是否已看', () {
+      final line = moodLine(
+        unanswered: 1,
+        night: false,
+        lastReplyAt: now.subtract(const Duration(minutes: 3)),
+        now: now,
       );
+      expect(line, contains('已有一条主动消息还没有用户回应'));
+      expect(line, contains('是否已经看到'));
+      expect(line, isNot(contains('还在等他回')));
     });
 
-    test('聊得顺的时候话更多', () {
-      expect(
-        moodLine(
-          unanswered: 0,
-          night: false,
-          lastReplyAt: now.subtract(const Duration(seconds: 20)),
-          now: now,
-        ),
-        contains('聊得正热'),
+    test('真正的新用户消息让提示顺着眼前的话题', () {
+      final line = moodLine(
+        unanswered: 0,
+        night: false,
+        lastReplyAt: now.subtract(const Duration(seconds: 20)),
+        now: now,
       );
+      expect(line, contains('真实用户的新消息'));
+      expect(line, contains('顺着他的话'));
+      expect(line, isNot(contains('聊得正热')));
     });
 
-    test('安静久了会想他，夜里会困', () {
-      expect(
-        moodLine(
-          unanswered: 0,
-          night: false,
-          lastReplyAt: now.subtract(const Duration(days: 2)),
-          now: now,
-        ),
-        contains('很久没来'),
+    test('久远消息和深夜只描述时间，不生成思念或作息', () {
+      final line = moodLine(
+        unanswered: 0,
+        night: false,
+        lastReplyAt: now.subtract(const Duration(days: 2)),
+        now: now,
       );
-      expect(
-        moodLine(
-          unanswered: 0,
-          night: true,
-          lastReplyAt: now.subtract(const Duration(hours: 15)),
-          now: now,
-        ),
-        contains('困'),
+      expect(line, contains('距上一条用户消息'));
+      expect(line, isNot(contains('很久没来')));
+      expect(line, isNot(contains('想他')));
+
+      final night = moodLine(
+        unanswered: 0,
+        night: true,
+        lastReplyAt: now.subtract(const Duration(hours: 15)),
+        now: now,
       );
+      expect(night, contains('本地时间很晚'));
+      expect(night, isNot(contains('困')));
     });
 
-    test('没有历史也不装熟', () {
-      expect(
-        moodLine(unanswered: 0, night: false, lastReplyAt: null, now: now),
-        contains('不太知道'),
+    test('没有真实用户消息时不虚构最近互动时间', () {
+      final line = moodLine(
+        unanswered: 0,
+        night: false,
+        lastReplyAt: null,
+        now: now,
       );
+      expect(line, contains('没有可核对的用户最近互动时间'));
+      expect(line, isNot(contains('他今天什么节奏')));
+    });
+
+    test('异常的未来时间也不被写成刚刚说过', () {
+      final line = moodLine(
+        unanswered: 0,
+        night: false,
+        lastReplyAt: now.add(const Duration(minutes: 2)),
+        now: now,
+      );
+      expect(line, contains('晚于当前时钟'));
+      expect(line, isNot(contains('刚收到')));
     });
   });
 
@@ -157,7 +173,10 @@ void main() {
       }
       expect(s.voices.length, HeartbeatState.maxVoices);
       expect(s.voices.containsKey('HN:user0'), isFalse);
-      expect(s.voices.containsKey('HN:user${HeartbeatState.maxVoices}'), isTrue);
+      expect(
+        s.voices.containsKey('HN:user${HeartbeatState.maxVoices}'),
+        isTrue,
+      );
     });
 
     test('JSON 往返保留状态', () {

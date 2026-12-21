@@ -41,14 +41,22 @@ void main() {
   group('连着两条链接他都没接，就冷却', () {
     test('一条没接不算', () {
       expect(
-        shareCoolingDown(ignoredStreak: 1, coolUntil: null, now: DateTime(2026, 12, 11)),
+        shareCoolingDown(
+          ignoredStreak: 1,
+          coolUntil: null,
+          now: DateTime(2026, 12, 11),
+        ),
         isFalse,
       );
     });
 
     test('两条没接就停', () {
       expect(
-        shareCoolingDown(ignoredStreak: 2, coolUntil: null, now: DateTime(2026, 12, 11)),
+        shareCoolingDown(
+          ignoredStreak: 2,
+          coolUntil: null,
+          now: DateTime(2026, 12, 11),
+        ),
         isTrue,
       );
     });
@@ -80,13 +88,12 @@ void main() {
       bool fresh = true,
       bool budget = true,
       Duration quiet = const Duration(minutes: 20),
-    }) =>
-        linkWorthSaying(
-          onTopic: onTopic,
-          topicFresh: fresh,
-          budgetOk: budget,
-          quietFor: quiet,
-        );
+    }) => linkWorthSaying(
+      onTopic: onTopic,
+      topicFresh: fresh,
+      budgetOk: budget,
+      quietFor: quiet,
+    );
 
     test('对得上当下的话题：值得', () {
       expect(worth(onTopic: true), isTrue);
@@ -166,7 +173,11 @@ void main() {
         SpeakKind.justTalk,
       );
       expect(speakKindDirection(SpeakKind.justTalk), isEmpty);
-      expect(speakKindDirection(SpeakKind.selfLife), contains('你自己'));
+      expect(speakKindDirection(SpeakKind.selfLife), contains('真实摄取'));
+      expect(
+        speakKindDirection(SpeakKind.selfLife),
+        isNot(contains('今天干了什么蠢事')),
+      );
       expect(speakKindDirection(SpeakKind.link), contains('播报'));
     });
   });
@@ -195,7 +206,11 @@ void main() {
       final now = DateTime(2026, 12, 11, 15);
       state.noteSpoken(now, withLink: true, topic: 'a|b|c');
       expect(state.ignoredStreak, 0, reason: '刚发出去，还没到"没人接"');
-      state.noteSpoken(now.add(const Duration(hours: 2)), withLink: true, topic: 'd|e|f');
+      state.noteSpoken(
+        now.add(const Duration(hours: 2)),
+        withLink: true,
+        topic: 'd|e|f',
+      );
       expect(state.ignoredStreak, 1);
       expect(state.shareAwaitingReply, isTrue);
     });
@@ -256,7 +271,11 @@ void main() {
       final state = HeartbeatState(day: DateTime(2026, 12, 11));
       final now = DateTime(2026, 12, 11, 15);
       state.noteSpoken(now, withLink: true, topic: 'a|b');
-      state.noteSpoken(now.add(const Duration(minutes: 30)), withLink: true, topic: 'c|d');
+      state.noteSpoken(
+        now.add(const Duration(minutes: 30)),
+        withLink: true,
+        topic: 'c|d',
+      );
       state.noteHeReplied();
       expect(state.ignoredStreak, 0);
       expect(state.shareAwaitingReply, isFalse);
@@ -265,7 +284,11 @@ void main() {
 
     test('跨天重置链接预算，但话题记忆留着', () {
       final state = HeartbeatState(day: DateTime(2026, 12, 11));
-      state.noteSpoken(DateTime(2026, 12, 11, 15), withLink: true, topic: 'a|b');
+      state.noteSpoken(
+        DateTime(2026, 12, 11, 15),
+        withLink: true,
+        topic: 'a|b',
+      );
       state.rollDay(DateTime(2026, 12, 12, 9));
       expect(state.linksToday, 0);
       expect(state.toldTopics, hasLength(1));
@@ -273,7 +296,11 @@ void main() {
 
     test('存盘再读，记的东西都还在', () {
       final state = HeartbeatState(day: DateTime(2026, 12, 11));
-      state.noteSpoken(DateTime(2026, 12, 11, 15), withLink: true, topic: 'a|b');
+      state.noteSpoken(
+        DateTime(2026, 12, 11, 15),
+        withLink: true,
+        topic: 'a|b',
+      );
       final back = HeartbeatState.fromJson(state.toJson());
       expect(back.linksToday, 1);
       expect(back.shareAwaitingReply, isTrue);

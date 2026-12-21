@@ -69,10 +69,10 @@ void main() {
         topSkill: '画图（Lv3，能画，构图还要人提点）',
         footprints: 7,
       ));
-      expect(line, contains('你这一阵在琢磨：算力那笔账'));
+      expect(line, contains('本机保存过这些摄取标题：算力那笔账'));
       expect(line, contains('华尔街见闻、V2EX'));
-      expect(line, contains('足迹里已经攒了 7 个瞬间'));
-      expect(line, contains('别每次只剩「我看到一篇…」'));
+      expect(line, contains('本机足迹保存了 7 条收集内容'));
+      expect(line, contains('这不证明读过全文'));
     });
 
     test('什么都没有就别硬编', () {
