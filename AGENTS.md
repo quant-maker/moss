@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 792 个用例（含 SOUL 并发适配层）
+& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 800 个用例
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -330,9 +330,16 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - SOUL 的最近 50 条同步、PC/手机互通是官方自身能力，**不是可供任意第三方读取的私聊 SDK**。
   未确认官方私有历史全量 API 时，不假装有；更不绕过访问控制、解密数据库或读取 CAPTCHA/密码框。
   可见节点不足时报告不能建立可靠会话上下文，不能用通知文字冒充完整历史。
-- 目前 767 个 Dart/Widget/mock 测试通过；临时 Kotlin stub 编译通过。
-  这些不代表真实 SOUL 无障碍页面可读、真正 Android 打包无问题或主人会话已被读取。
-  还需要 CI 的真实 AAPT/SDK 验证，以及 OPPO 上点选一段会话验证时间、节点与身份暴露范围。
+- 原生读取层已经通过真实 CI [run 50296707316](https://github.com/quant-maker/moss/actions/runs/50296707316)（3774b35）的 Flutter/AGP/AAPT/Kotlin/C++ 构建；
+  新 APK 中 SOUL service、资源 scope、原通知监听、13 个插件与 MNN 的 18 个 arm64 库已通过静态验包。
+  此前 description 必须引用资源、`event.eventType` 的正确 getter 均由真实编译发现，不能拿临时 stub 代替这种验证。
+- `SoulDraftContext`/`composeLocalSoulDraft` 已把**主人显式选定**的对方原话与可选本人风格例句，
+  接入已有 `LocalLlmEngine.generate` 的 MNN 请求协议；`counterpartIndex` 无默认，kindText 之外不可当原话。
+  必须 supported/ready/config 齐备，失败不回云，结果仅为可编辑草稿，不自动发送，也不包装成 ChatReplyMessage/通知。
+  这不是 SOUL 或系统给出的身份验证，也不是完整聊天历史或无人值守连续聊天。
+- 目前全仓 **800/800** Dart/Widget/mock 用例通过且分析干净；这些仅证明读取/解析、owner_assertion、
+  调用协议与回归。真实 SOUL 能否提供消息正文、方向、时间/附件提示，以及 OPPO 的真实 MNN 生成质量/延迟，
+  仍要在主人实际启用会话采集后确认，不能从这些测试结果推导已经读懂或已经能自动聊天。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 
