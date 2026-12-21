@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 800 个用例
+& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 810 个用例
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -337,9 +337,13 @@ webview 都是 `channel-error` / `MissingPluginException`），
   接入已有 `LocalLlmEngine.generate` 的 MNN 请求协议；`counterpartIndex` 无默认，kindText 之外不可当原话。
   必须 supported/ready/config 齐备，失败不回云，结果仅为可编辑草稿，不自动发送，也不包装成 ChatReplyMessage/通知。
   这不是 SOUL 或系统给出的身份验证，也不是完整聊天历史或无人值守连续聊天。
-- 目前全仓 **800/800** Dart/Widget/mock 用例通过且分析干净；这些仅证明读取/解析、owner_assertion、
-  调用协议与回归。真实 SOUL 能否提供消息正文、方向、时间/附件提示，以及 OPPO 的真实 MNN 生成质量/延迟，
-  仍要在主人实际启用会话采集后确认，不能从这些测试结果推导已经读懂或已经能自动聊天。
+- `SoulDraftPanel` 已接上述证据到界面：主人亲自选对方原话与可选本人风格例句；生成后可编辑，非空草稿重生先确认，
+  独立复制只报已复制、不是已发送。模型检查/下载仅在主人点击后启动，不搜联系人、不做通用发送、不给可见节点伪造通知身份。
+- 真正的来源/节点/会话变化会撤掉旧角色并通过 serial + identity + mounted 阻止迟到结果写入；仅读取时间变化不重置同节点选择。
+  一般刷新保留旧编辑但显著标过期；只有主人明确整段清掉时才同时清本地角色选择与草稿，且清段点击当下即使旧回调失效。
+- 目前全仓 **810/810** Dart/Widget/mock 用例通过且分析干净；这些仅证明读取/解析、owner_assertion、
+  调用协议、编辑/过期保护与回归。真实 SOUL 能否提供消息正文、方向、时间/附件提示，以及 OPPO 的真实 MNN 生成质量/延迟，
+  仍需在主人实际启用会话采集后确认，不能从这些测试结果推导已经读懂或已经能自动聊天。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 
