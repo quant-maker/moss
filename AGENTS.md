@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 767 个用例
+& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 792 个用例（含 SOUL 并发适配层）
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -732,6 +732,16 @@ Key **按厂商分开记**，账本是 `lib/settings/endpoint_memory.dart`（`Se
 - 探测结论在设置页写盘；聊天页持有内存副本，**从设置页回来必须 `invalidate()`**，
   否则"刚测完说看不见"不生效（v0.61.1 的 bug）。
 - 带图请求被 400/415/422 顶回来时，要翻译成「这个模型不收图片」，不能甩 HTTP 码。
+
+---
+
+### 相处的真实来源（本轮）
+
+- 别再用 `activityAt()` 生成的事实性物理活动喂对话和主动提示：它是旧的角色场景库，不是可核对的日常。真实心跳、摄取与工具使用记录可以继续用。
+- `moodLine()` 只输出交互事实；`_lastInteraction` 会包含焦点变化/主动发言，不等于用户刚回过话。需要消息时间时取真正的 role=user 记录。
+- `hasAboutHim` 与 `_recentTalk()` 只接真实 user 内容。feed 中的熟悉作者只是公开作者，`familiar` 与足迹数量不证明他们是你、主人或共同朋友。
+- `owner_context.dart` 只给真实用户原话/节选与记录时间，不从旧记忆摘要冒充逐字原话、不塑造用户此刻情绪。公开摄取标题也不代表读过全文。
+- 本轮全量 **792/792** 通过、分析干净；这证明信源接线与既有回归，不证明模型已经被评价为“更像真人”。不靠更多人格规则或“我懂你”掩盖编造经历和关系。
 
 ---
 
