@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -67,6 +68,7 @@ class FakeSoulBackend {
   String captureSession = '小周';
   final List<String> methods = <String>[];
   Map<String, Object?> armArguments = <String, Object?>{};
+  Completer<void>? stopBarrier;
 
   Future<Map<String, Object?>> call(
     String method,
@@ -125,6 +127,7 @@ class FakeSoulBackend {
         }
         return fakeSoulCapture()..['expectedSession'] = captureSession;
       case 'stop':
+        await stopBarrier?.future;
         capturing = false;
         return <String, Object?>{'ok': true, 'capturing': false};
       case 'clear':
@@ -276,6 +279,7 @@ void main() {
     expect(find.byKey(const ValueKey('soul-archive-warning')), findsOneWidget);
     expect(find.byKey(const ValueKey('soul-source-warning')), findsNothing);
     expect(find.byKey(const ValueKey('soul-save')), findsNothing);
+    expect(find.textContaining('使用主人保存的旧读取'), findsOneWidget);
     expect(find.byKey(const ValueKey('soul-error')), findsNothing);
   });
 
@@ -309,7 +313,43 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('soul-save')));
     await tester.pump();
     expect(await KvStore.getString(soulConversationArchiveKey), isNotNull);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('soul-draft-instruction')),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('soul-draft-instruction')),
+      '明确清段时才移除的本地要求',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('soul-draft-editor')),
+      '明确清段时才移除的手改草稿',
+    );
+    final Completer<void> stopBarrier = Completer<void>();
+    backend.stopBarrier = stopBarrier;
+    await tester.ensureVisible(find.byKey(const ValueKey('soul-clear')));
     await tester.tap(find.byKey(const ValueKey('soul-clear')));
+    await tester.pump();
+    // Local roles/controllers and late-result identity must be invalidated now,
+    // not after a slow native stop eventually returns.
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('soul-draft-instruction')),
+          )
+          .controller!
+          .text,
+      isEmpty,
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('soul-draft-editor')))
+          .controller!
+          .text,
+      isEmpty,
+    );
+    expect(backend.methods, isNot(contains('clear')));
+    stopBarrier.complete();
+    await tester.pump();
     await tester.pump();
     expect(backend.methods, contains('clear'));
     final int clearIndex = backend.methods.lastIndexOf('clear');
@@ -318,6 +358,22 @@ void main() {
     expect(await KvStore.getString(soulConversationArchiveKey), isNull);
     expect(await KvStore.getString(otherKey), 'keep');
     expect(find.byKey(const ValueKey('soul-save')), findsNothing);
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('soul-draft-instruction')),
+          )
+          .controller!
+          .text,
+      isEmpty,
+    );
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('soul-draft-editor')))
+          .controller!
+          .text,
+      isEmpty,
+    );
     expect(backend.capturing, isFalse);
   });
 }

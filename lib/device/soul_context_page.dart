@@ -7,6 +7,7 @@ import '../settings/kv_store.dart';
 import '../ui/tokens.dart';
 import 'soul_context_gateway.dart';
 import 'soul_context_models.dart';
+import 'soul_draft_panel.dart';
 
 const String soulConversationArchiveKey = 'moss.soul.session.v1';
 
@@ -34,6 +35,7 @@ class _SoulContextPageState extends State<SoulContextPage>
   SoulContextSnapshot? _stored;
   String _error = '';
   String _notice = '';
+  int _draftClearRevision = 0;
 
   @override
   void initState() {
@@ -305,6 +307,8 @@ class _SoulContextPageState extends State<SoulContextPage>
   Future<void> _clear() async {
     if (_busy) return;
     _setBusy(true);
+    // 点击当下就使旧生成失效；不要让慢原生清理给迟到结果留下写入窗口。
+    setState(() => _draftClearRevision++);
     try {
       // 原生停止与原生快照清理是两步；本机 KvStore 也只删除 SOUL 专用键。
       final Map<String, Object?> stopped = await _service('stop');
@@ -507,6 +511,13 @@ class _SoulContextPageState extends State<SoulContextPage>
                   ],
                 ),
               ],
+              SoulDraftPanel(
+                key: const ValueKey('soul-draft-panel'),
+                snapshot: display,
+                isArchivedOwnerSaved: showingArchive,
+                clearRevision: _draftClearRevision,
+                interactionEnabled: !_busy,
+              ),
               if (_notice.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.s),
                 Text(
