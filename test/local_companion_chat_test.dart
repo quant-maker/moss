@@ -191,29 +191,40 @@ void main() {
   });
 
   testWidgets('本地生成是串行的，SOUL 与主聊天也不会同时加载两个实例', (tester) async {
-    final release = Completer<String>();
-    var active = 0;
-    var simultaneous = 0;
-    LocalLlmEngine.invokerForTesting = (method, args) async {
-      active++;
-      if (active > 1) simultaneous++;
-      if (active == 1) return release.future;
-      active--;
-      return '第二条回复';
-    };
-    final first = LocalLlmEngine.generate(
-      configPath: '/synthetic/qwen-06/config.json',
-      messages: [(role: 'user', text: '第一句')],
-    );
-    final second = LocalLlmEngine.generate(
-      configPath: '/synthetic/qwen-06/config.json',
-      messages: [(role: 'user', text: '第二句')],
-    );
-    await tester.pump();
-    expect(active, 1);
-    release.complete('第一条回复');
-    await Future.wait([first, second]);
-    expect(simultaneous, 0);
+    await tester.runAsync(() async {
+      final release = Completer<String>();
+      final firstStarted = Completer<void>();
+      var active = 0;
+      var peakActive = 0;
+      var calls = 0;
+      LocalLlmEngine.invokerForTesting = (method, args) async {
+        calls++;
+        final index = calls;
+        active++;
+        if (active > peakActive) peakActive = active;
+        if (index == 1) {
+          if (!firstStarted.isCompleted) firstStarted.complete();
+          return release.future;
+        }
+        active--;
+        return '第二条回复';
+      };
+      final first = LocalLlmEngine.generate(
+        configPath: '/synthetic/qwen-06/config.json',
+        messages: [(role: 'user', text: '第一句')],
+      );
+      final second = LocalLlmEngine.generate(
+        configPath: '/synthetic/qwen-06/config.json',
+        messages: [(role: 'user', text: '第二句')],
+      );
+      await firstStarted.future.timeout(const Duration(seconds: 2));
+      expect(calls, 1);
+      expect(active, 1);
+      release.complete('第一条回复');
+      await Future.wait([first, second]);
+      expect(calls, 2);
+      expect(peakActive, 1);
+    });
   });
 
   testWidgets('准备文件只在用户点击后进行，文件齐备不等于已验证生成', (tester) async {
