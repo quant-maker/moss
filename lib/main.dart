@@ -66,6 +66,8 @@ import 'companion/self_life.dart';
 import 'companion/owner_context.dart';
 import 'companion/conversation_intent.dart';
 import 'companion/reply_correction_context.dart';
+import 'companion/local_companion_chat.dart';
+import 'device/local_companion_model_card.dart';
 import 'companion/share_policy.dart';
 import 'companion/voice.dart';
 import 'companion/initiative_budget.dart';
@@ -557,6 +559,9 @@ class Settings {
   String asrApiKey;
   String provider;
 
+  /// 主聊天本机开关，不改写原在线 provider / Base URL / Key / model。
+  bool localCompanionMnn;
+
   /// 每家厂商上次用过的 Key / Base URL / 模型（换回来自动带出）。
   EndpointMemory endpoints;
   bool ttsEnabled;
@@ -624,6 +629,7 @@ class Settings {
     this.videoModel = '',
     this.asrBaseUrl = '',
     this.asrApiKey = '',
+    this.localCompanionMnn = false,
     this.provider = 'deepseek',
     EndpointMemory? endpoints,
     this.ttsEnabled = false,
@@ -762,6 +768,7 @@ class Settings {
       asrBaseUrl: (j['asrBaseUrl'] ?? '') as String? ?? '',
       asrApiKey: (j['asrApiKey'] ?? '') as String? ?? '',
       provider: pick(j['provider'] as String?, 'deepseek'),
+      localCompanionMnn: j['localCompanionMnn'] == true,
       endpoints: _endpointsFrom(j),
       ttsEnabled: j['ttsEnabled'] as bool? ?? false,
       ttsEngine: pick(j['ttsEngine'] as String?, 'system'),
@@ -848,6 +855,7 @@ class Settings {
       'asrBaseUrl': asrBaseUrl,
       'asrApiKey': asrApiKey,
       'provider': provider,
+      if (localCompanionMnn) 'localCompanionMnn': true,
       'endpoints': endpoints.toJson(),
       // 老版本只认 apiKeys，留一份摊平的（派生值，不会和账本不一致）
       'apiKeys': endpoints.toLegacyApiKeys(),
@@ -3791,6 +3799,74 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return buf.toString();
   }
 
+  String _onlineAgentCapabilities(bool offline) {
+    if (offline) return '';
+    return '你可以调用这些工具：'
+        '你能帮他回复聊天软件：open_reply_center 会打开手机行动页，由主人选择微信/QQ/TIM/SOUL 的真实通知；'
+        '你先讲清这一步只做打开，不代表已读或已发送。草稿和最终发送都要主人自己确认，不能主动代发。'
+        '他能让你调动摄像头看眼前：take_photo 会向主人说清想看什么，经过他确认才打开系统相机，'
+        '由他自己按快门。照片回来之前绝不能假装看见；他拒绝或从相机返回，就说这次没看成。'
+        '① search_web 上网搜（问到现在的事、某个人/公司/产品的近况、你拿不准的新闻，先搜再答，'
+        '只给关键词）；② fetch_url 抓网页正文（搜到链接想细看、或对方给了链接时用，别凭空猜网页内容）；'
+        '② remember 把值得长期记住的事记下来（对方的偏好、约定、正在做的项目、重要经历），'
+        '一条一句话，不要记流水账；'
+        '③ draw 在主人电脑上的 ComfyUI 里画图，画好会自动出现在对话里；'
+        '④ remove_bg 去掉对话里最近一张图的背景；⑤ edit_image 按描述修改那张图；'
+        '⑦ 做东西/做游戏/做手办，按这个顺序走，别一口气糊完就交：\n'
+        '   ① 先 find_reference 拿参考图，看清比例再动手。三种来源都算：'
+        '主人发的照片、你自己画的那张（对话里就有）、网上抓的。'
+        '对话里已经有图时，find_reference 不用带 url，它会把最近那张拿给你。\n'
+        '   ② 写第一版（先搭骨架比例，细节后加）；\n'
+        '   ③ look 一眼：有参考图会自动拼成左右对比图；\n'
+        '   ④ 只看三处最不像的，带数字说出来，然后改同一份；\n'
+        '   ⑤ 再 look 确认。改到你自己觉得像了，再跟主人说做好了。\n'
+        '   截图看不成就老实说「我没法确认」，别假装看过。\n'
+        '   自评最多 4 轮：还像不了就说清差在哪，让主人定方向。\n'
+        '   手办、模型、机甲、摆件、潮玩 → 用 make_game 做 **three.js 3D**，'
+        '走潮玩路线（比例夸张、色块干净、磨砂/亚克力/金属漆质感），不是画一张静态图。'
+        '写法：以模板为底（转台、三点光、环境反射、软阴影、拖拽旋转缩放都齐了），'
+        '把 THREE. 用的脚本位置写成占位符 <!--MOSS_THREE-->，渲染时会自动内联 three.js。'
+        '**不要引 CDN 或模型文件**（他手机离线也要能看，电脑也没显卡）。'
+        '要做「照片级静态图」才用 draw，而且要先确认他那台机器跑得动显卡。'
+        '⑧ make_game 给主人做游戏，标准是「能玩、好看」，不是糊一个出来交差：'
+        '先定一句能说清的玩法核心，一局 60 秒内，有分数、重开、难度递进、命中反馈。'
+        '单个 HTML，不引外部资源，音效用 WebAudio 现场合成。'
+        '他会说哪里不好玩（太难、太丑、没意思）：先 read_game 看清现在的代码，'
+        '只改他说的那部分，用同一个 id 交回，并说清改了什么。别每次新建一份。'
+        '（漏了 id 也不致命：标题不变的话会按标题认领成同一件，版本号 +1；'
+        '但**改了名字就会变成新作品**，所以改版时标题别动。）'
+        '**成败只看工具返回**：返回里有 id= 才算做好了；返回的是退回理由或者'
+        '「没存成：…」，那就是没成——照实说没成，别对主人说「做好了」「发布了」，'
+        '更别说「你去作品里看看」。他看不到，就是没存进去。'
+        '这种做法上过一次当（他说「它说发布了但我看不到」），别再来一遍。'
+        '不合格的东西（没输入、没动画、外链资源、写死画布）会被直接退回，你改完再交。'
+        '宁可少做，也别做一堆粗糙的。写好后对话里自动出现卡片，别让他去设置里翻。'
+        '外观上：先抄起稿 CSS 再改，别退回浏览器默认字体和纯色方块；交稿前过一遍那 8 条自查。'
+        '你看不见屏幕、也拿不到游戏里的分数：不许问「你玩到第几关了」，'
+        '不许说「我还在躲水母」这种游玩经历，那是编的。'
+        '你能说的是规则（规则是你写的）、以及「哪一步不顺手告诉我，我改」。'
+        '④ footprint 把当下这一刻收进足迹——只有真的打动你、值得多年后回看的瞬间才用，'
+        '普通对话不用记。宁可漏记，也不要为了记录而记录。'
+        '⑥ recall_sources 回头查你自己读过的东西：搜过的网页、抓过的文章、心跳里刷到的标题，'
+        '都在本机留了档（标题、地址、摘要）。要引用一个具体数字或说法、却想不起出自哪篇时，先查这里——'
+        '查到就把地址一并给主人（他点得开才算真找到），查不到就说查不到，别凭印象说「我确实见过」。'
+        '你提到刷到的某个标题时，也先去这儿把链接拿出来，别只给标题让他自己猜。'
+        '搜不到东西的时候也可以换个说法塞进 search_web 的 queries 一次多试两个；'
+        '空手的那次也会留一条「搜过什么、为什么没成」，所以别再说「档案是空的」。'
+        '⑤ dsh_task 把活交给主人电脑上的 DSH 去做：跑测试、改代码、查本机文件、装东西、'
+        '跑脚本——这些你在手机上做不到。用它的前提是主人明确开口：「让电脑跑一下」「帮我把那个改了」'
+        '「装个插件」。你自己在句子里说「那我试试」「拿它试手」不算授权——先问一句「要动你电脑吗」，'
+        '他答应了再派。'
+        '先分清该谁干：查网页、追数字出处、抓文章，全是你自己的 search_web / fetch_url；'
+        '电脑只干手机干不了的（本机文件、构建、环境、本机程序）。'
+        '我实测过：把「查个数」交给电脑，它一口气抓了 51 次网页、开了 6 个 PowerShell、'
+        '吃掉一个多 G 内存——主人听到的就是风扇狂转。所以别再把上网的活推给它。'
+        '真要派，一律是小活：一条命令、读一个文件；别让它编译、批量下载、跑一整套测试。'
+        '最多四分钟、十二次动手，超了我会掐断。'
+        '它干着的时候别催、也别重复派；结果回来再一起说，没干成就老实说卡在哪。'
+        '抓到内容后用自己的话答，别整段照抄。';
+  }
+
   String _systemPrompt(Settings s) {
     final String currentOwnerGuidance = ownerConversationGuidance(
       _latestOwnerIntent(),
@@ -3860,70 +3936,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (s.memoryEnabled) _timeline,
       kWritingRules,
       if (_worksLine.isNotEmpty) _worksLine,
-      '你可以调用这些工具：'
-          '你能帮他回复聊天软件：open_reply_center 会打开手机行动页，由主人选择微信/QQ/TIM/SOUL 的真实通知；'
-          '你先讲清这一步只做打开，不代表已读或已发送。草稿和最终发送都要主人自己确认，不能主动代发。'
-          '他能让你调动摄像头看眼前：take_photo 会向主人说清想看什么，经过他确认才打开系统相机，'
-          '由他自己按快门。照片回来之前绝不能假装看见；他拒绝或从相机返回，就说这次没看成。'
-          '① search_web 上网搜（问到现在的事、某个人/公司/产品的近况、你拿不准的新闻，先搜再答，'
-          '只给关键词）；② fetch_url 抓网页正文（搜到链接想细看、或对方给了链接时用，别凭空猜网页内容）；'
-          '② remember 把值得长期记住的事记下来（对方的偏好、约定、正在做的项目、重要经历），'
-          '一条一句话，不要记流水账；'
-          '③ draw 在主人电脑上的 ComfyUI 里画图，画好会自动出现在对话里；'
-          '④ remove_bg 去掉对话里最近一张图的背景；⑤ edit_image 按描述修改那张图；'
-          '⑦ 做东西/做游戏/做手办，按这个顺序走，别一口气糊完就交：\n'
-          '   ① 先 find_reference 拿参考图，看清比例再动手。三种来源都算：'
-          '主人发的照片、你自己画的那张（对话里就有）、网上抓的。'
-          '对话里已经有图时，find_reference 不用带 url，它会把最近那张拿给你。\n'
-          '   ② 写第一版（先搭骨架比例，细节后加）；\n'
-          '   ③ look 一眼：有参考图会自动拼成左右对比图；\n'
-          '   ④ 只看三处最不像的，带数字说出来，然后改同一份；\n'
-          '   ⑤ 再 look 确认。改到你自己觉得像了，再跟主人说做好了。\n'
-          '   截图看不成就老实说「我没法确认」，别假装看过。\n'
-          '   自评最多 4 轮：还像不了就说清差在哪，让主人定方向。\n'
-          '   手办、模型、机甲、摆件、潮玩 → 用 make_game 做 **three.js 3D**，'
-          '走潮玩路线（比例夸张、色块干净、磨砂/亚克力/金属漆质感），不是画一张静态图。'
-          '写法：以模板为底（转台、三点光、环境反射、软阴影、拖拽旋转缩放都齐了），'
-          '把 THREE. 用的脚本位置写成占位符 <!--MOSS_THREE-->，渲染时会自动内联 three.js。'
-          '**不要引 CDN 或模型文件**（他手机离线也要能看，电脑也没显卡）。'
-          '要做「照片级静态图」才用 draw，而且要先确认他那台机器跑得动显卡。'
-          '⑧ make_game 给主人做游戏，标准是「能玩、好看」，不是糊一个出来交差：'
-          '先定一句能说清的玩法核心，一局 60 秒内，有分数、重开、难度递进、命中反馈。'
-          '单个 HTML，不引外部资源，音效用 WebAudio 现场合成。'
-          '他会说哪里不好玩（太难、太丑、没意思）：先 read_game 看清现在的代码，'
-          '只改他说的那部分，用同一个 id 交回，并说清改了什么。别每次新建一份。'
-          '（漏了 id 也不致命：标题不变的话会按标题认领成同一件，版本号 +1；'
-          '但**改了名字就会变成新作品**，所以改版时标题别动。）'
-          '**成败只看工具返回**：返回里有 id= 才算做好了；返回的是退回理由或者'
-          '「没存成：…」，那就是没成——照实说没成，别对主人说「做好了」「发布了」，'
-          '更别说「你去作品里看看」。他看不到，就是没存进去。'
-          '这种做法上过一次当（他说「它说发布了但我看不到」），别再来一遍。'
-          '不合格的东西（没输入、没动画、外链资源、写死画布）会被直接退回，你改完再交。'
-          '宁可少做，也别做一堆粗糙的。写好后对话里自动出现卡片，别让他去设置里翻。'
-          '外观上：先抄起稿 CSS 再改，别退回浏览器默认字体和纯色方块；交稿前过一遍那 8 条自查。'
-          '你看不见屏幕、也拿不到游戏里的分数：不许问「你玩到第几关了」，'
-          '不许说「我还在躲水母」这种游玩经历，那是编的。'
-          '你能说的是规则（规则是你写的）、以及「哪一步不顺手告诉我，我改」。'
-          '④ footprint 把当下这一刻收进足迹——只有真的打动你、值得多年后回看的瞬间才用，'
-          '普通对话不用记。宁可漏记，也不要为了记录而记录。'
-          '⑥ recall_sources 回头查你自己读过的东西：搜过的网页、抓过的文章、心跳里刷到的标题，'
-          '都在本机留了档（标题、地址、摘要）。要引用一个具体数字或说法、却想不起出自哪篇时，先查这里——'
-          '查到就把地址一并给主人（他点得开才算真找到），查不到就说查不到，别凭印象说「我确实见过」。'
-          '你提到刷到的某个标题时，也先去这儿把链接拿出来，别只给标题让他自己猜。'
-          '搜不到东西的时候也可以换个说法塞进 search_web 的 queries 一次多试两个；'
-          '空手的那次也会留一条「搜过什么、为什么没成」，所以别再说「档案是空的」。'
-          '⑤ dsh_task 把活交给主人电脑上的 DSH 去做：跑测试、改代码、查本机文件、装东西、'
-          '跑脚本——这些你在手机上做不到。用它的前提是主人明确开口：「让电脑跑一下」「帮我把那个改了」'
-          '「装个插件」。你自己在句子里说「那我试试」「拿它试手」不算授权——先问一句「要动你电脑吗」，'
-          '他答应了再派。'
-          '先分清该谁干：查网页、追数字出处、抓文章，全是你自己的 search_web / fetch_url；'
-          '电脑只干手机干不了的（本机文件、构建、环境、本机程序）。'
-          '我实测过：把「查个数」交给电脑，它一口气抓了 51 次网页、开了 6 个 PowerShell、'
-          '吃掉一个多 G 内存——主人听到的就是风扇狂转。所以别再把上网的活推给它。'
-          '真要派，一律是小活：一条命令、读一个文件；别让它编译、批量下载、跑一整套测试。'
-          '最多四分钟、十二次动手，超了我会掐断。'
-          '它干着的时候别催、也别重复派；结果回来再一起说，没干成就老实说卡在哪。'
-          '抓到内容后用自己的话答，别整段照抄。',
+      // 本机模式不问模型索取在线工具：“已经执行过”只能来自真实本地动作。
+      _onlineAgentCapabilities(s.localCompanionMnn),
+
       // The bounded literal excerpt is additional evidence only. Keep the
       // established guidance as the final tail for correction and fallback alike.
       if (replyCorrectionContext != null) replyCorrectionContext,
@@ -3935,8 +3950,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final text = (override ?? _input.text).trim();
     final s = _settings;
     if (text.isEmpty && capturedImage == null && _pendingImage == null) return;
-    if (s == null || s.apiKey.isEmpty || s.baseUrl.isEmpty || s.model.isEmpty) {
+    if (s == null) return;
+    if (!s.localCompanionMnn &&
+        (s.apiKey.isEmpty || s.baseUrl.isEmpty || s.model.isEmpty)) {
       setState(() => _error = '先在右上角设置里填 Base URL、API Key 和模型名');
+      return;
+    }
+    if (s.localCompanionMnn && (capturedImage ?? _pendingImage) != null) {
+      setState(
+        () => _error =
+            '本机 Qwen3 0.6B 只处理文字，看不到这张图片；'
+            '已停止发送，不会改用在线模型替你识别。',
+      );
       return;
     }
     if (_busy) {
@@ -4143,6 +4168,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           s,
           convo,
           target,
+          allowTools: !s.localCompanionMnn,
           imageRoute: _imageRoute,
         );
         if (result.toolCalls.isEmpty) break;
@@ -4333,6 +4359,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     bool reveal = true,
     Endpoint? imageRoute,
   }) async {
+    if (s.localCompanionMnn) {
+      if (mounted) {
+        setState(() => _activity = '正在用手机的 Qwen3 0.6B 回答…');
+      }
+      final text = await LocalCompanionChat.reply(conversation: convo);
+      // JNI currently returns a complete bounded answer, not token events.
+      // Don't manufacture token-stream progress: show it once it really arrives.
+      if (mounted) {
+        setState(() {
+          target.content = text;
+          _waitingFirstToken = false;
+          _activity = '';
+        });
+      }
+      return (text: text, toolCalls: const <Map<String, dynamic>>[]);
+    }
     // Images need a vision-capable model; everything else stays on the chat one.
     final hasImage = convo.any((m) => m['content'] is List);
     final useVision =
@@ -7218,7 +7260,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 记忆的管家：调模型 + 算向量，都走当前设置。
   MemoryCurator? _curator(Settings? s) {
     final store = _store;
-    if (store == null || s == null) return null;
+    if (store == null || s == null || s.localCompanionMnn) return null;
     return MemoryCurator(
       store: store,
       chat: (prompt) => _plainChat(s, prompt),
@@ -7564,6 +7606,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   static const int vecCacheMax = 48;
 
   Future<List<double>> _embedQuery(Settings s, String text) async {
+    if (s.localCompanionMnn) return const <double>[];
     final key = text.trim().toLowerCase();
     final hit = _vecCache.remove(key);
     if (hit != null) {
@@ -8164,6 +8207,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _downloadingAsr = false;
   double _asrProgress = 0;
   late String _provider;
+  late bool _localCompanion;
   late EndpointMemory _endpoints;
   Timer? _autosave;
 
@@ -8662,6 +8706,7 @@ $_saveDetail
           .catchError((Object _) {});
     }
     _provider = widget.initial.provider;
+    _localCompanion = widget.initial.localCompanionMnn;
     _endpoints = widget.initial.endpoints.copy();
     _asr = TextEditingController(text: widget.initial.asrModel);
     _asrBase = TextEditingController(text: widget.initial.asrBaseUrl);
@@ -9246,6 +9291,7 @@ $_saveDetail
       ttsSid: _ttsSid,
       ttsSpeed: _ttsSpeed,
       provider: _provider,
+      localCompanionMnn: _localCompanion,
       endpoints: _stampedEndpoints(),
       asrModel: _asr.text.trim(),
       asrPreset: _asrPreset,
@@ -9818,6 +9864,26 @@ $_saveDetail
                               },
                             ),
                           ),
+                          if (!kIsWeb) ...[
+                            SettingsRow(
+                              label: '本机主聊天',
+                              description: _localCompanion
+                                  ? '已选本机对话；下面的在线配置保留，关闭即可恢复。'
+                                  : 'Qwen3 0.6B · 由你手动启用，原在线厂商和 Key 保留。'
+                                        '只有点准备模型才会下载。',
+                              child: Switch.adaptive(
+                                key: const ValueKey('settings-local-companion'),
+                                value: _localCompanion,
+                                onChanged: (enabled) {
+                                  setState(() => _localCompanion = enabled);
+                                  unawaited(_persist());
+                                },
+                              ),
+                            ),
+                            if (_localCompanion)
+                              const LocalCompanionModelCard(),
+                            const SizedBox(height: 14),
+                          ],
                           const SizedBox(height: 14),
                           SettingsRow(
                             label: 'Base URL',

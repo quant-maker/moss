@@ -50,12 +50,21 @@ def main():
     if not sdk:
         raise RuntimeError("ANDROID_HOME is not configured")
     build_tools = Path(sdk).joinpath("build-tools", "35.0.0")
+    pubspec = Path(__file__).resolve().parent.parent.joinpath("pubspec.yaml")
+    match = re.search(
+        r"^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)\s*$",
+        pubspec.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if match is None:
+        raise RuntimeError("Invalid app version in pubspec.yaml")
+    expected_name, expected_code = match.group(1), match.group(2)
     result = {
         "schema": "moss.android_trial.audit.v1",
         "apk_sha256": hashlib.sha256(data).hexdigest(),
         "apk_bytes": len(data),
-        "expected_version_name": "0.80.5",
-        "expected_version_code": "805",
+        "expected_version_name": expected_name,
+        "expected_version_code": int(expected_code),
         "github_sha": os.environ.get("GITHUB_SHA", ""),
         "run_id": os.environ.get("GITHUB_RUN_ID", ""),
         "source_revision": os.environ.get("MOSS_SOURCE_REVISION", ""),
@@ -107,8 +116,8 @@ def main():
                 if symbol.encode("ascii") not in native:
                     raise AssertionError("Missing JNI export: " + symbol)
             app = archive.read("lib/arm64-v8a/libapp.so")
-            for value in ("0.80.5", "用当前草稿继续修改",
-                          "只使用当前可见文字片段，不是完整 SOUL 历史。"):
+            for value in (expected_name, "本机主聊天", "准备本机模型",
+                          "用当前草稿继续修改", "只使用当前可见文字片段，不是完整 SOUL 历史。"):
                 if value.encode("utf-16-le") not in app:
                     raise AssertionError("Missing current version/UI text: " + value)
             license_entry = "assets/flutter_assets/assets/vendor/mnn/LICENSE.txt"
@@ -135,7 +144,7 @@ def main():
             result["mnn_license_present"] = True
             result["bundled_chat_weights"] = weights
         badge = execute([str(build_tools.joinpath("aapt")), "dump", "badging", str(args.apk)])
-        if "package: name='app.moss.moss' versionCode='805' versionName='0.80.5'" not in badge:
+        if f"package: name='app.moss.moss' versionCode='{expected_code}' versionName='{expected_name}'" not in badge:
             raise AssertionError("Unexpected package/version: " + badge[:1000])
         signature = execute([str(build_tools.joinpath("apksigner")), "verify", "--verbose", "--print-certs", str(args.apk)])
         if ": true" not in signature:
