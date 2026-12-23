@@ -132,6 +132,8 @@ flutter:
     - assets/games/fable/games/tuktuk/
     - assets/games/fable/games/webshoot/
     - assets/vendor/
+    # 父目录不会递归收集 mnn/ 里的 LICENSE.txt，子目录必须显式列出。
+    - assets/vendor/mnn/
     - assets/scene/
     - assets/avatar/
     - assets/icons/

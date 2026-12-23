@@ -111,8 +111,15 @@ def main():
                           "只使用当前可见文字片段，不是完整 SOUL 历史。"):
                 if value.encode("utf-16-le") not in app:
                     raise AssertionError("Missing current version/UI text: " + value)
-            if "assets/flutter_assets/assets/vendor/mnn/LICENSE.txt" not in names:
+            license_entry = "assets/flutter_assets/assets/vendor/mnn/LICENSE.txt"
+            if license_entry not in names:
                 raise AssertionError("Missing packaged MNN license")
+            source_license = Path(__file__).resolve().parent.parent.joinpath(
+                "assets", "vendor", "mnn", "LICENSE.txt").read_bytes()
+            if archive.read(license_entry) != source_license:
+                raise AssertionError("Packaged MNN license differs from the prepared original")
+            result["mnn_license_sha256"] = hashlib.sha256(source_license).hexdigest()
+            result["mnn_license_exact_bytes_verified"] = True
             weights = [n for n in names if n.lower().endswith((".gguf", ".mnn.weight"))]
             if weights:
                 raise AssertionError("Bundled chat weights were not expected: %r" % weights)
