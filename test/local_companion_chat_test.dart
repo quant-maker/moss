@@ -91,18 +91,16 @@ void main() {
     );
     expect(result, '这是一段真实返回的本地文字。');
     expect(request, isNotNull);
-    expect(request!.first.role, 'system');
-    expect(request.first.text, contains('主人自己的主聊天人格。'));
-    expect(request.map((m) => m.text).join('\n'), contains('你如何看待死亡'));
-    expect(request.map((m) => m.text).join('\n'), contains('珍惜当下就好了。'));
-    expect(
-      request.map((m) => m.text).join('\n'),
-      contains('这个回答太浅了，我想听真正的观点。'),
-    );
-    expect(request.last.text, '这个回答太浅了，我想听真正的观点。');
-    expect(request.any((m) => m.role == 'counterpart'), isFalse);
-    expect(request.any((m) => m.text == 'not-text-for-local'), isFalse);
-    expect(request.first.text, contains('本机 Qwen3 0.6B 纯文字对话'));
+    final sent = request!;
+    expect(sent.first.role, 'system');
+    expect(sent.first.text, contains('主人自己的主聊天人格。'));
+    expect(sent.map((m) => m.text).join('\n'), contains('你如何看待死亡'));
+    expect(sent.map((m) => m.text).join('\n'), contains('珍惜当下就好了。'));
+    expect(sent.map((m) => m.text).join('\n'), contains('这个回答太浅了，我想听真正的观点。'));
+    expect(sent.last.text, '这个回答太浅了，我想听真正的观点。');
+    expect(sent.any((m) => m.role == 'counterpart'), isFalse);
+    expect(sent.any((m) => m.text == 'not-text-for-local'), isFalse);
+    expect(sent.first.text, contains('本机 Qwen3 0.6B 纯文字对话'));
   });
 
   test('未经明确准备或模型不支持时不生成、不使用通知起草上下文', () async {

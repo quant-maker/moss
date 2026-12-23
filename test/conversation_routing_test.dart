@@ -35,7 +35,21 @@ void main() {
     expect(system, contains('for (final Message m in _messages)'));
     expect(system, contains('if (s.memoryEnabled) _factsPrompt'));
     expect(system, contains('if (s.memoryEnabled) _recallLine'));
-    expect(system, contains('你可以调用这些工具：'));
+    expect(system, contains('_onlineAgentCapabilities(s.localCompanionMnn)'));
+    final String onlineTools = _section(
+      source,
+      'String _onlineAgentCapabilities(bool offline)',
+      'String _systemPrompt(Settings s)',
+    );
+    expect(onlineTools, contains("if (offline) return '';"));
+    expect(onlineTools, contains('你可以调用这些工具：'));
+    final Settings defaults = Settings(
+      baseUrl: 'https://synthetic.invalid/v1',
+      apiKey: 'synthetic-key',
+      model: 'synthetic-model',
+      persona: 'synthetic-owner-persona',
+    );
+    expect(defaults.localCompanionMnn, isFalse);
     expect(system, isNot(contains('_selfLifeLine()')));
     expect(system, isNot(contains('_proactiveContext(')));
     expect(system, isNot(contains('_skills.promptLine()')));
