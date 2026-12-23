@@ -38,11 +38,18 @@ jobs:
             echo "no FEIYU_KEY secret; shipping placeholder build"
           fi
 
-      - run: flutter pub get
-
+      # Prepare first: the generated license must exist before Flutter discovers assets.
       - name: Prepare MNN for local text replies
         shell: bash
         run: bash tools/prepare_mnn.sh
+
+      - name: Verify generated MNN license
+        run: |
+          set -e
+          test -s assets/vendor/mnn/LICENSE.txt
+          sha256sum assets/vendor/mnn/LICENSE.txt
+
+      - run: flutter pub get
 
       - name: Prepare Android SDK
         env:

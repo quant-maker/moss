@@ -65,6 +65,10 @@ def main():
             if archive.testzip() is not None:
                 raise AssertionError("APK ZIP CRC failed")
             names = archive.namelist()
+            result["license_candidates"] = [
+                n for n in names
+                if "licen" in n.lower() or "notice" in n.lower() or "/vendor/mnn/" in n.lower()
+            ]
             libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
             abis = sorted({n.split("/")[1] for n in libs})
             if abis != ["arm64-v8a"]:
