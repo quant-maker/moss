@@ -204,7 +204,9 @@ void main() {
         if (active > peakActive) peakActive = active;
         if (index == 1) {
           if (!firstStarted.isCompleted) firstStarted.complete();
-          return release.future;
+          final text = await release.future;
+          active--;
+          return text;
         }
         active--;
         return '第二条回复';
