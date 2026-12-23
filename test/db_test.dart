@@ -14,9 +14,9 @@ import 'package:sqlite3/open.dart';
 /// 它没有 FTS5，所以这里顺带验证「没有 FTS 也能用」这条退化路径。
 MemoryStore _store() => MemoryStore(MemoryDb(NativeDatabase.memory()));
 
-DateTime _daysAgo(int days, {int hour = 10}) {
-  final now = DateTime.now();
-  return DateTime(now.year, now.month, now.day, hour).subtract(Duration(days: days));
+DateTime _daysAgo(int days) {
+  // 总是取真正的过去时刻，不让 CI 时区把固定的“今天 10:00”放到未来。
+  return DateTime.now().subtract(Duration(days: days));
 }
 
 void main() {
