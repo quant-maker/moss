@@ -60,8 +60,10 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
 
   int? _counterpartIndex;
   int? _ownerStyleExampleIndex;
+  final Set<int> _additionalCounterpartIndices = <int>{};
   int _generationSerial = 0;
   bool _generating = false;
+  bool _useCurrentDraft = false;
   bool _draftStale = false;
   String _error = '';
   String _notice = '';
@@ -153,8 +155,10 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
   void _clearExplicitlyRemovedFragment() {
     _generationSerial++;
     _counterpartIndex = null;
+    _additionalCounterpartIndices.clear();
     _ownerStyleExampleIndex = null;
     _generating = false;
+    _useCurrentDraft = false;
     _instruction.clear();
     _draft.clear();
     _draftStale = false;
@@ -165,8 +169,10 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
   void _sourceChanged() {
     _generationSerial++;
     _counterpartIndex = null;
+    _additionalCounterpartIndices.clear();
     _ownerStyleExampleIndex = null;
     _generating = false;
+    _useCurrentDraft = false;
     _draftStale = _draft.text.isNotEmpty;
     _error = '';
     _notice = _draftStale
@@ -177,6 +183,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
   void _selectionChanged() {
     _generationSerial++;
     _generating = false;
+    _useCurrentDraft = false;
     _draftStale = _draft.text.isNotEmpty;
     _error = '';
     _notice = _draftStale ? '角色选择已变化；原草稿保留为本地旧编辑，未发送。' : '';
@@ -227,6 +234,10 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
     );
     if (selected == null || !mounted || openingIdentity != _identity) return;
     if (!_textCandidateIndices.contains(selected)) return;
+    if (_additionalCounterpartIndices.contains(selected)) {
+      setState(() => _error = '同一节点已经在额外原话中，请先清除或另选。');
+      return;
+    }
     if (counterpart
         ? _ownerStyleExampleIndex == selected
         : _counterpartIndex == selected) {
@@ -245,10 +256,131 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
     });
   }
 
+  Future<void> _chooseRelatedStatements() async {
+    if (!widget.interactionEnabled || !_sourceUsable) return;
+    if (_counterpartIndex == null) {
+      setState(() => _error = '请先选定要回应的主原话，再添加相关原话。');
+      return;
+    }
+    final List<int> candidates = <int>[
+      for (final int index in _textCandidateIndices)
+        if (index != _counterpartIndex && index != _ownerStyleExampleIndex)
+          index,
+    ];
+    if (candidates.isEmpty) {
+      setState(() => _notice = '没有可供额外选择的相关原话。');
+      return;
+    }
+
+    final Set<int> selected = Set<int>.of(_additionalCounterpartIndices);
+    final String openingIdentity = _identity;
+    final List<int>? chosen = (await showModalBottomSheet<Set<int>>(
+      context: context,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 430),
+            child: ListView(
+              shrinkWrap: true,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.all(AppSpacing.m),
+                  child: Text('同一片段中额外带上哪些原话？', style: AppType.subtitle),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: AppSpacing.m),
+                  child: Text(
+                    '你明确选择的文字才会进入本机起草。节点顺序不等于已核实的聊天时间线，未选节点不会自动补入。',
+                    style: AppType.caption,
+                  ),
+                ),
+                for (final int index in candidates)
+                  Builder(
+                    builder: (context) {
+                      final bool roleConflict =
+                          index == _counterpartIndex ||
+                          index == _ownerStyleExampleIndex;
+                      final bool atLimit =
+                          !selected.contains(index) && selected.length >= 8;
+                      return CheckboxListTile(
+                        key: ValueKey<String>('soul-related-candidate-$index'),
+                        value: selected.contains(index),
+                        enabled: !roleConflict && !atLimit,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(widget.snapshot!.nodes[index].text),
+                        subtitle: Text(
+                          roleConflict ? '已在主原话或风格例句中选择' : '可见节点 index $index',
+                        ),
+                        onChanged: (bool? checked) {
+                          setSheetState(() {
+                            if (checked == true) {
+                              selected.add(index);
+                            } else {
+                              selected.remove(index);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                Padding(
+                  padding: const EdgeInsets.all(AppSpacing.m),
+                  child: Text(
+                    '已选 ${selected.length} / 8 段；这段由主人选择，不是全量读取。',
+                    style: AppType.caption,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.m,
+                    0,
+                    AppSpacing.m,
+                    AppSpacing.m,
+                  ),
+                  child: FilledButton(
+                    key: const ValueKey<String>('soul-related-confirm'),
+                    onPressed: () =>
+                        Navigator.of(sheetContext).pop(Set<int>.from(selected)),
+                    child: const Text('连同这些原话一起起草'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ))?.toList(growable: false);
+
+    if (chosen == null || !mounted || openingIdentity != _identity) return;
+    if (chosen.length > SoulDraftContext.maxAdditionalCounterpartStatements ||
+        chosen.any(
+          (index) =>
+              !_textCandidateIndices.contains(index) ||
+              index == _counterpartIndex ||
+              index == _ownerStyleExampleIndex,
+        )) {
+      setState(() => _error = '额外原话的选择已失效或发生冲突，请重新明确选择。');
+      return;
+    }
+    _selectionChanged();
+    setState(() {
+      _additionalCounterpartIndices
+        ..clear()
+        ..addAll(chosen);
+    });
+  }
+
+  void _clearRelatedStatements() {
+    if (_additionalCounterpartIndices.isEmpty) return;
+    _selectionChanged();
+    setState(_additionalCounterpartIndices.clear);
+  }
+
   void _clearSelections() {
     _selectionChanged();
     setState(() {
       _counterpartIndex = null;
+      _additionalCounterpartIndices.clear();
       _ownerStyleExampleIndex = null;
     });
   }
@@ -294,7 +426,14 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
       context = SoulDraftContext.fromSnapshot(
         snapshot,
         counterpartIndex: _counterpartIndex,
+        additionalCounterpartIndices: _additionalCounterpartIndices.toList(
+          growable: false,
+        ),
         ownerStyleExampleIndex: _ownerStyleExampleIndex,
+        useCurrentDraft: _useCurrentDraft && _draft.text.trim().isNotEmpty,
+        localDraftBeforeEdit: _useCurrentDraft && _draft.text.trim().isNotEmpty
+            ? _draft.text
+            : null,
         isArchivedOwnerSaved: widget.isArchivedOwnerSaved,
       );
     } catch (error) {
@@ -318,6 +457,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
       if (generated.isEmpty) throw StateError('本机模型没有返回可用草稿。');
       setState(() {
         _draft.text = generated;
+        _useCurrentDraft = false;
         _draftStale = false;
         _notice = '起草结果已填入，可继续编辑；已复制或已发送都不是这里的默认动作。';
       });
@@ -418,7 +558,9 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
   Widget build(BuildContext context) {
     final List<int> candidates = _textCandidateIndices;
     final bool hasSelection =
-        _counterpartIndex != null || _ownerStyleExampleIndex != null;
+        _counterpartIndex != null ||
+        _ownerStyleExampleIndex != null ||
+        _additionalCounterpartIndices.isNotEmpty;
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: AppSpacing.m),
@@ -472,6 +614,14 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
                       : null,
                   child: const Text('选择本人风格例句（可选）'),
                 ),
+                if (_counterpartIndex != null && candidates.isNotEmpty)
+                  OutlinedButton(
+                    key: const ValueKey<String>('soul-choose-related'),
+                    onPressed: widget.interactionEnabled && !_generating
+                        ? _chooseRelatedStatements
+                        : null,
+                    child: const Text('添加相关原话（可多选）'),
+                  ),
                 if (hasSelection)
                   TextButton(
                     key: const ValueKey<String>('soul-selection-clear'),
@@ -492,6 +642,28 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
               label: '本人风格例句',
               previewKey: 'soul-owner-style-preview',
             ),
+            if (_additionalCounterpartIndices.isNotEmpty) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.s),
+                child: Text(
+                  '已附 ${_additionalCounterpartIndices.length} 段相关原话；这不代表完整聊天历史。',
+                  key: const ValueKey<String>('soul-related-summary'),
+                  style: AppType.caption,
+                ),
+              ),
+              for (final int index
+                  in _additionalCounterpartIndices.toList()..sort())
+                _selectionPreview(
+                  index: index,
+                  label: '附加原话',
+                  previewKey: 'soul-related-preview-$index',
+                ),
+              TextButton(
+                key: const ValueKey<String>('soul-related-clear'),
+                onPressed: _clearRelatedStatements,
+                child: const Text('清除附加原话'),
+              ),
+            ],
             if (_ownerStyleExampleIndex != null)
               TextButton(
                 key: const ValueKey<String>('soul-owner-style-clear'),
@@ -559,6 +731,24 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
               hintText: '生成后可以改；已有文字时，再起草会先确认',
             ),
           ),
+          if (_draft.text.trim().isNotEmpty)
+            CheckboxListTile(
+              key: const ValueKey<String>('soul-use-current-draft'),
+              value: _useCurrentDraft,
+              enabled:
+                  widget.interactionEnabled &&
+                  !_generating &&
+                  _sourceUsable &&
+                  _counterpartIndex != null,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('用当前草稿继续修改'),
+              subtitle: const Text('这只是本机编辑材料，不是对方原话，也不表示已经发出或对方已经收到。'),
+              onChanged: (bool? checked) {
+                if (checked == null) return;
+                _selectionChanged();
+                setState(() => _useCurrentDraft = checked);
+              },
+            ),
           if (_draftStale && _draft.text.isNotEmpty)
             Text(
               '已过期：这是旧来源/旧角色选择留下的本地编辑，不能当作当前片段的新生成结果。',

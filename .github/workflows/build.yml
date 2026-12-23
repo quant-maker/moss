@@ -45,21 +45,39 @@ jobs:
         run: bash tools/prepare_mnn.sh
 
       - name: Prepare Android SDK
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "sdk=$SDK"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platform-tools" "platforms;android-34" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null 2>&1 || true
+            "platform-tools" "platforms;android-34" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null 2>&1 || true
           ls "$SDK/ndk" 2>/dev/null || echo "no ndk preinstalled"
+
+      - name: Test source
+        run: flutter test --no-pub --concurrency=2
 
       - name: Build APK
         run: |
           set -o pipefail
+          args=("--target-platform" "android-arm64")
+          # A manual trial follows the declared app version exactly. Do not change
+          # the legacy numbering of the separate tagged-release build.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version="$(awk '$1 == "version:" { print $2; exit }' pubspec.yaml)"
+            case "$version" in
+              0.80.5+805) ;;
+              *) echo "Unexpected trial version: $version" >&2; exit 1 ;;
+            esac
+            args=("${args[@]}" "--build-name=${version%%+*}" "--build-number=${version##*+}")
+          else
+            args=("${args[@]}" "--build-number=$(date +%y%m%d%H)")
+          fi
           ok=0
           for attempt in 1 2 3; do
             echo "===== attempt $attempt ====="
-            if flutter build apk --release --target-platform android-arm64 --build-number=$(date +%y%m%d%H) 2>&1 | tee /tmp/build.log; then
+            if flutter build apk --release "${args[@]}" 2>&1 | tee /tmp/build.log; then
               ok=1
               break
             fi
@@ -82,14 +100,32 @@ jobs:
           done
           ls -lh out
 
+      - name: Verify the actual trial APK
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MOSS_SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          set -e
+          count=0
+          for apk in out/*.apk; do
+            [ -f "$apk" ] || continue
+            python3 tools/verify_android_trial.py "$apk" --report out/trial-audit.json
+            count=$((count + 1))
+          done
+          [ "$count" -eq 1 ]
+
       - uses: actions/upload-artifact@v4
         with:
           name: android-apks
-          path: out/*.apk
+          path: |
+            out/*.apk
+            out/trial-audit.json
           if-no-files-found: error
 
   macos:
     name: macOS App
+    # 主人要求手动试用只走手机；正式 tag 的其他平台/发布流程不变。
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-latest
     # Experimental: the Xcode toolchain on runners is still being sorted out,
     # so a macOS failure must not block the Android/Web release.
@@ -221,6 +257,7 @@ jobs:
 
   web:
     name: Web bundle
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

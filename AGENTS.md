@@ -48,6 +48,9 @@ node server\server.mjs     # http://127.0.0.1:8090，同时反代 /v1 和 /toolb
 
 ### 发版
 
+- **手机 Android 编译只走 GitHub Actions（主人要求）。** 不得擅自本机安装 SDK/NDK、跑 Flutter/Gradle APK 构建；源码静态编辑与既有 Web 预览不在此列。
+- 先获取明确推送/触发许可；手动触发只做 Android 试用包，不发正式 Release。
+
 ```powershell
 # 1) 改三处版本号（见下）2) 提交 3) 打 tag 4) 推（必须走本机代理）
 Start-Process -FilePath python -ArgumentList '-X','utf8','tmp\gh_proxy.py','8899' -WindowStyle Hidden
@@ -783,6 +786,12 @@ Key **按厂商分开记**，账本是 `lib/settings/endpoint_memory.dart`（`Se
   "这条会不会让他评价主人"、"这个笑点是不是拿主人当材料"、
   "这句像在办事还是在陪聊"。
   0.22 那版「命令式的关心」「占有欲」是靠讨好反面立的，永远别加回去。
+- **现行默认（真实交流反例之后）**：上面那段肉身生活是**旧 v0.72 默认的历史说明**，
+  保留在 `kPresetPersonaBodilyDefaults` 仅为精确迁移锁，**不是要求继续扮演的当前人格**，更不许
+  恢复“请假装一个真人”的要求。现默认是有温度、能办事、认真讨论的 **AI 陪伴**：被问身份
+  直接承认 AI；不拿吃饭、房间、朋友、身体死亡或衰老冒充真实经历，不每轮解释模型机制。
+  可以谈到这类问题的观点和不确定性，不能用日常插曲或外部行情岔开主人的认真问题。
+  已知旧默认完整命中才迁移到现默认；主人改过任何一段的自定义 persona 都逐字保留。
 - **迁移指纹不要改**：`kResearcherPersona` / `kPresetPersonaBoss` /
   `kPresetPersonaFlat` / `kPresetPersonaSunny` / `kPresetPersonaButler` /
   `kPresetPersonaMoss69` 要和旧存档逐字相等。

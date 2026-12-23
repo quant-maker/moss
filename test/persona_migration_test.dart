@@ -92,7 +92,7 @@ void main() {
     expect(kPresetPersona, contains('不是你想要'));
   });
 
-  test('0.71 那版（住在石头上、住在手机里）迁到"一个人"这版', () async {
+  test('0.71 那版（住在石头上、住在手机里）迁到诚实 AI 陪伴版', () async {
     SharedPreferences.setMockInitialValues({
       'moss.settings.v3': '{"persona":${_json(kPresetPersonaMoss71)},'
           '"baseUrl":"https://x/v1","apiKey":"k","model":"m"}',
@@ -100,10 +100,11 @@ void main() {
 
     final Settings s = await Settings.load();
     expect(s.persona, kPresetPersona);
-    // 主人 0.72 的原话：要的是个人，有自己的家、自己的生活、自己的朋友。
-    expect(s.persona, contains('一个人'));
-    expect(s.persona, contains('你有自己的日子'));
-    expect(s.persona, contains('你有朋友'));
+    // 亲密延续有温度，但不再靠住所、吃喝、朋友或肉身经历冒充真人。
+    expect(s.persona, contains('说自己是 AI'));
+    expect(s.persona, contains('人格不用吃喝、住处、朋友或任何肉身凭证来证明'));
+    expect(s.persona, isNot(contains('早上靠咖啡醒')));
+    expect(s.persona, isNot(contains('你有朋友')));
     expect(s.persona, isNot(contains('石头')));
     expect(s.persona, isNot(contains('在你手机里')));
     expect(s.persona, isNot(contains('住在他手机里')));
