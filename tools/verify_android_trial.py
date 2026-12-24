@@ -117,14 +117,90 @@ def binary_xml_has_string(raw, value):
     return value.encode("utf-8") in raw or value.encode("utf-16-le") in raw
 
 
-def parse_named_xml_resources(resources_dump, resource_name):
-    """Map aapt resource headers to their configured physical res/...xml files.
+def resource_table_string(data, string_index):
+    """Read one string from resources.arsc's initial global ResStringPool.
 
-    Handles both `spec resource 0x... xml/name` and
-    `resource 0x... xml/name: ...`, followed by `(default) res/...xml`
-    or another config/resource-file spelling containing the packaged path.
+    This intentionally does not interpret later package/type chunks. It follows
+    only the documented table header, string-pool header/index and string bytes.
     """
-    header = re.compile(r"^\s*(?:spec\s+)?resource\s+(0x[0-9a-fA-F]+)\s+xml/([A-Za-z0-9_]+)\b")
+    if len(data) < 12:
+        raise AssertionError("resources.arsc is shorter than ResTable_header")
+    table_type, table_header_size, total_size, _ = struct.unpack_from("<HHII", data, 0)
+    if table_type != 0x0002 or table_header_size < 12 or total_size != len(data):
+        raise AssertionError("invalid ResTable_header type/header/total size")
+    pool = table_header_size
+    if pool + 28 > total_size:
+        raise AssertionError("resources.arsc has no complete global ResStringPool_header")
+    (pool_type, header_size, chunk_size, string_count, style_count, flags,
+     strings_start, styles_start) = struct.unpack_from("<HHIIIIII", data, pool)
+    pool_end = pool + chunk_size
+    if pool_type != 0x0001 or header_size < 28 or chunk_size < header_size or pool_end > total_size:
+        raise AssertionError("invalid global ResStringPool type/header/chunk bounds")
+    indices_end = pool + header_size + 4 * (string_count + style_count)
+    strings_base = pool + strings_start
+    if indices_end > pool_end or strings_base < indices_end or strings_base > pool_end:
+        raise AssertionError("invalid global string offsets/stringsStart bounds")
+    if style_count and not styles_start:
+        raise AssertionError("nonzero styleCount without stylesStart")
+    if styles_start and not strings_base <= pool + styles_start <= pool_end:
+        raise AssertionError("invalid global stylesStart bounds")
+    if not isinstance(string_index, int) or not 0 <= string_index < string_count:
+        raise AssertionError("unresolved resource string index %r outside stringCount=%d" %
+                             (string_index, string_count))
+    relative = struct.unpack_from("<I", data, pool + header_size + string_index * 4)[0]
+    cursor = strings_base + relative
+    if cursor >= pool_end:
+        raise AssertionError("resource string offset %d exceeds chunk" % relative)
+
+    def length8(position):
+        if position >= pool_end:
+            raise AssertionError("truncated UTF-8 string length")
+        first = data[position]
+        position += 1
+        if first & 0x80 == 0:
+            return first, position
+        if position >= pool_end:
+            raise AssertionError("truncated extended UTF-8 string length")
+        return ((first & 0x7f) << 8) | data[position], position + 1
+
+    if flags & 0x100:
+        _, cursor = length8(cursor)  # UTF-16 code-unit count precedes the UTF-8 byte count.
+        byte_count, cursor = length8(cursor)
+        end = cursor + byte_count
+        if end >= pool_end or data[end] != 0:
+            raise AssertionError("invalid UTF-8 string bounds or terminator")
+        try:
+            return data[cursor:end].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise AssertionError("invalid UTF-8 resource string") from exc
+
+    if cursor + 2 > pool_end:
+        raise AssertionError("truncated UTF-16 string length")
+    first = struct.unpack_from("<H", data, cursor)[0]
+    cursor += 2
+    if first & 0x8000:
+        if cursor + 2 > pool_end:
+            raise AssertionError("truncated extended UTF-16 string length")
+        second = struct.unpack_from("<H", data, cursor)[0]
+        cursor += 2
+        code_units = ((first & 0x7fff) << 16) | second
+    else:
+        code_units = first
+    end = cursor + code_units * 2
+    if end + 2 > pool_end or data[end:end + 2] != b"\x00\x00":
+        raise AssertionError("invalid UTF-16 string bounds or terminator")
+    try:
+        return data[cursor:end].decode("utf-16-le")
+    except UnicodeDecodeError as exc:
+        raise AssertionError("invalid UTF-16 resource string") from exc
+
+
+def parse_named_xml_resources(resources_dump, resource_name):
+    """Parse qualified/bare XML resource IDs and config string-data indices."""
+    header = re.compile(
+        r"^\s*(?:spec\s+)?resource\s+(?P<id>0x[0-9a-fA-F]+)\s+"
+        r"(?:(?P<package>[A-Za-z_][A-Za-z0-9_.]*):)?xml/(?P<name>[A-Za-z0-9_]+)\b"
+    )
     records = []
     current = None
     for line in resources_dump.splitlines():
@@ -133,9 +209,17 @@ def parse_named_xml_resources(resources_dump, resource_name):
             if current is not None:
                 records.append(current)
             current = None
-            if match.group(2) == resource_name:
-                current = {"id": match.group(1), "paths": set()}
+            if match.group("name") == resource_name:
+                current = {
+                    "id": match.group("id"),
+                    "package": match.group("package"),
+                    "paths": set(),
+                    "data_indices": set(),
+                }
                 current["paths"].update(re.findall(r"res/[A-Za-z0-9_./-]+\.xml", line[match.end():]))
+                value = re.search(r"\bt=0x03\s+d=(0x[0-9a-fA-F]+|[0-9]+)\b", line[match.end():])
+                if value is not None:
+                    current["data_indices"].add(int(value.group(1), 0))
             continue
         if current is not None:
             current["paths"].update(re.findall(r"res/[A-Za-z0-9_./-]+\.xml", line))
@@ -159,36 +243,55 @@ def resource_debug_excerpt(resources_dump):
     return ("\n".join(selected) if selected else resources_dump[:12000])[:16000]
 
 
-def resolve_video_paths_entry(manifest_resource, resources_dump, archive_names, path_candidates):
+def resolve_video_paths_entry(manifest_resource, resources_dump, resource_table_bytes,
+                              archive_names, path_candidates):
     """Bind provider metadata to exactly one physical XML, or block the audit.
 
     Primary proof ties @xml/moss_download_paths and/or its typed @0x... reference
-    to the same named resource-table entry and its packaged config path. The
-    fallback is only for a symbolic-only metadata dump when the table format did
-    not expose that name: the source declaration must retain the expected name
-    and exactly one APK XML may match the scoped binary payload. Its final AXML
-    structure is still checked separately; string containment alone never passes.
+    to the expected package/resource id and maps config t=0x03 d=... through the
+    ARSC global string pool. The symbolic-only fallback retains its separate,
+    explicit binding description; an unresolved typed id never uses it.
     """
     resource_name = "moss_download_paths"
     named_reference = re.search(r"@xml/" + resource_name + r"\b", manifest_resource) is not None
     typed_references = set(re.findall(r"@0x[0-9a-fA-F]+", manifest_resource))
     if not named_reference and not typed_references:
         raise AssertionError("provider metadata is neither @xml/%s nor a typed reference" % resource_name)
+    if len(typed_references) > 1:
+        raise AssertionError("provider metadata has multiple resource ids: %r" % sorted(typed_references))
     records = parse_named_xml_resources(resources_dump, resource_name)
     if records:
         matching = records
         if typed_references:
-            expected_ids = {value[2:].lower() for value in typed_references}
-            matching = [record for record in records if record["id"][2:].lower() in expected_ids]
+            expected_id = int(next(iter(typed_references))[1:], 16)
+            matching = [record for record in records if int(record["id"], 16) == expected_id]
             if not matching:
-                raise AssertionError("manifest typed reference does not match @xml/%s resource id" % resource_name)
-        entries = sorted({path for record in matching for path in record["paths"]})
+                raise AssertionError("typed id is not the parsed @xml/%s resource" % resource_name)
+        wrong_packages = sorted({record["package"] for record in matching
+                                 if record["package"] not in (None, "app.moss.moss")})
+        if wrong_packages:
+            raise AssertionError("wrong qualified XML resource package: %r" % wrong_packages)
+        entries = {path for record in matching for path in record["paths"]}
+        data_indices = sorted({index for record in matching for index in record["data_indices"]})
+        for data_index in data_indices:
+            try:
+                value = resource_table_string(resource_table_bytes, data_index)
+            except Exception as exc:
+                raise AssertionError("unresolved resource string index 0x%x: %s" % (data_index, exc)) from exc
+            if not value.startswith("res/") or value.startswith("../") or "/../" in value:
+                raise AssertionError("xml resource string index 0x%x is not a safe res/ path" % data_index)
+            entries.add(value)
+        entries = sorted(entries)
         if len(entries) != 1:
             raise AssertionError("@xml/%s resolves to missing/multiple paths: %r" % (resource_name, entries))
         entry = entries[0]
         if entry not in archive_names:
-            raise AssertionError("@xml/%s resource path is absent from APK payload: %s" % (resource_name, entry))
-        binding = "aapt_resource_table_name_and_typed_id" if typed_references else "aapt_resource_table_symbolic_name"
+            raise AssertionError("@xml/%s resolved entry is absent from APK payload: %s" % (resource_name, entry))
+        if data_indices:
+            binding = ("qualified_package_typed_id_global_string_pool" if typed_references
+                       else "qualified_package_symbolic_name_global_string_pool")
+        else:
+            binding = "resource_table_name_and_typed_id_file_value" if typed_references else "resource_table_symbolic_file_value"
         return entry, binding
 
     # An unresolved numeric ID cannot be rescued by an arbitrary payload match.
@@ -297,6 +400,7 @@ def main():
             if archive.testzip() is not None:
                 raise AssertionError("APK ZIP CRC failed")
             names = archive.namelist()
+            resource_table_bytes = archive.read("resources.arsc")
             result["license_candidates"] = [
                 n for n in names
                 if "licen" in n.lower() or "notice" in n.lower() or "/vendor/mnn/" in n.lower()
@@ -391,7 +495,7 @@ def main():
         resources_dump = execute(resources_command)
         try:
             paths_entry, paths_binding = resolve_video_paths_entry(
-                manifest_resource, resources_dump, names, path_candidates)
+                manifest_resource, resources_dump, resource_table_bytes, names, path_candidates)
         except Exception as exc:
             print("VIDEO_PROVIDER_PATHS_RESOURCES_COMMAND: " + " ".join(resources_command), flush=True)
             print("VIDEO_PROVIDER_PATHS_RESOURCES_EXCERPT:\n" + resource_debug_excerpt(resources_dump), flush=True)
