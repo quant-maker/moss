@@ -387,7 +387,7 @@ def main():
         result["video_share_file_provider_metadata_resource"] = manifest_resource
         result["video_share_file_provider_present"] = True
         print("VIDEO_PROVIDER_PATHS_METADATA_RESOURCE: " + manifest_resource, flush=True)
-        resources_command = [aapt, "dump", "resources", "--values", str(args.apk)]
+        resources_command = [aapt, "dump", "resources", str(args.apk)]
         resources_dump = execute(resources_command)
         try:
             paths_entry, paths_binding = resolve_video_paths_entry(
