@@ -123,7 +123,7 @@ jobs:
 
       # 手动试验即使验包失败，也保留实际 APK 和报告作诊断；不把失败标成成功。
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: always()
         with:
           name: android-apks
           path: |

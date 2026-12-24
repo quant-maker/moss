@@ -511,9 +511,10 @@ def main():
         paths_tree = execute([
             aapt, "dump", "xmltree", str(args.apk), paths_entry,
         ])
-        verify_video_paths(paths_tree, paths_binary, paths_entry)
+        print("VIDEO_PROVIDER_PATHS_TREE:\n" + paths_tree, flush=True)
         result["video_share_file_paths_entry"] = paths_entry
         result["video_share_file_paths_binding"] = paths_binding
+        verify_video_paths(paths_tree, paths_binary, paths_entry)
         result["video_share_files_paths_scoped"] = True
         print("VIDEO_PROVIDER_PATHS_RESOLVED_ENTRY: " + paths_entry, flush=True)
         print("VIDEO_PROVIDER_PATHS_BINDING: " + paths_binding, flush=True)
