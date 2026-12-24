@@ -62,7 +62,7 @@ using ModelPtr = std::unique_ptr<Model, void (*)(Model*)>;
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_app_moss_moss_LocalMnnBridge_generate(
-    JNIEnv* env, jclass, jstring config, jobjectArray messages, jint maxTokens) {
+    JNIEnv* env, jclass, jstring config, jobject messages, jint maxTokens) {
   try {
     UtfChars configText(env, config);
     const std::string configPath(configText.get());
@@ -83,17 +83,22 @@ Java_app_moss_moss_LocalMnnBridge_generate(
 
     MNN::Transformer::ChatMessages history;
     if (messages != nullptr) {
-      const jsize count = env->GetArrayLength(messages);
+      // Kotlin supplies java.util.List, never a JVM object array. Use the List
+      // interface itself so this boundary works for ArrayList and other lists.
+      jclass listClass = env->FindClass("java/util/List");
+      jmethodID sizeMethod = env->GetMethodID(listClass, "size", "()I");
+      jmethodID getMethod = env->GetMethodID(listClass, "get", "(I)Ljava/lang/Object;");
+      const jint count = env->CallIntMethod(messages, sizeMethod);
       jclass mapClass = env->FindClass("java/util/Map");
-      jmethodID getMethod = env->GetMethodID(
+      jmethodID mapGetMethod = env->GetMethodID(
           mapClass, "get", "(Ljava/lang/Object;)Ljava/lang/Object;");
       jstring roleKey = env->NewStringUTF("role");
       jstring textKey = env->NewStringUTF("text");
       for (jsize i = 0; i < count; i++) {
-        jobject row = env->GetObjectArrayElement(messages, i);
+        jobject row = env->CallObjectMethod(messages, getMethod, i);
         if (row == nullptr) continue;
-        jobject role = env->CallObjectMethod(row, getMethod, roleKey);
-        jobject text = env->CallObjectMethod(row, getMethod, textKey);
+        jobject role = env->CallObjectMethod(row, mapGetMethod, roleKey);
+        jobject text = env->CallObjectMethod(row, mapGetMethod, textKey);
         UtfChars roleUtf(env, static_cast<jstring>(role));
         UtfChars textUtf(env, static_cast<jstring>(text));
         if (textUtf.get()[0] != '\0') {
@@ -106,6 +111,7 @@ Java_app_moss_moss_LocalMnnBridge_generate(
       env->DeleteLocalRef(roleKey);
       env->DeleteLocalRef(textKey);
       env->DeleteLocalRef(mapClass);
+      env->DeleteLocalRef(listClass);
     }
     if (history.empty()) {
       throwMessage(env, "没有给本地模型的回复内容", "");

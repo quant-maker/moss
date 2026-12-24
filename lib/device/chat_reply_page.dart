@@ -12,15 +12,15 @@ import 'local_model_panel.dart';
 import 'reply_engine_preference.dart';
 import 'soul_context_page.dart';
 
-typedef LocalModelPreparation = Future<LocalLlmInspection> Function({
-  LocalLlmProgressCallback? onProgress,
-});
+typedef LocalModelPreparation =
+    Future<LocalLlmInspection> Function({LocalLlmProgressCallback? onProgress});
 typedef LocalLibraryStatus = Future<String> Function();
 typedef ReplyEngineChanged = Future<void> Function(ReplyEngineKind kind);
 
 /// 只留下可直接发送的正文，不留下「以下是回复」等元话。
 String cleanReplyDraft(String raw) {
-  var text = raw.trim()
+  var text = raw
+      .trim()
       .replaceFirst(RegExp(r'^```(?:text|markdown)?\s*'), '')
       .replaceFirst(RegExp(r'\s*```$'), '')
       .trim();
@@ -31,10 +31,8 @@ String cleanReplyDraft(String raw) {
   return text.length > 4000 ? text.substring(0, 4000) : text;
 }
 
-typedef ChatDraftGenerator = Future<String> Function(
-  ChatReplyMessage message,
-  String instruction,
-);
+typedef ChatDraftGenerator =
+    Future<String> Function(ChatReplyMessage message, String instruction);
 
 /// 主人自己选哪条、决定怎么回；模型只起草，不能自己发送。
 class ChatReplyPage extends StatefulWidget {
@@ -59,7 +57,8 @@ class ChatReplyPage extends StatefulWidget {
   State<ChatReplyPage> createState() => _ChatReplyPageState();
 }
 
-class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserver {
+class _ChatReplyPageState extends State<ChatReplyPage>
+    with WidgetsBindingObserver {
   ChatReplySnapshot? _snapshot;
   ChatReplyMessage? _selected;
   final TextEditingController _instruction = TextEditingController();
@@ -77,7 +76,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   String _localLibrary = '';
   bool _localBusy = false;
   Timer? _timer;
-
+  int _draftGenerationSerial = 0;
   @override
   void initState() {
     super.initState();
@@ -94,6 +93,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   @override
   void dispose() {
     _timer?.cancel();
+    _draftGenerationSerial++;
     WidgetsBinding.instance.removeObserver(this);
     _draft.removeListener(_draftContentChanged);
     _instruction.dispose();
@@ -122,7 +122,8 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
             }
           }
         }
-        if (_selected != null && !snap.messages.any((m) => m.id == _selected!.id)) {
+        if (_selected != null &&
+            !snap.messages.any((m) => m.id == _selected!.id)) {
           _selected = null;
           _compositionAt = null;
           _notice = '那条通知已处理或撤回，重新选一条；草稿还留在下面，没有发出去。';
@@ -139,6 +140,7 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   void _select(ChatReplyMessage message) {
     if (_selected?.id == message.id) return;
     setState(() {
+      _draftGenerationSerial++;
       _selected = message;
       _compositionAt = null;
       _compositionBody = '';
@@ -154,7 +156,13 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   }
 
   Future<void> _chooseEngine(ReplyEngineKind? kind) async {
-    if (kind == null || kind == _engine || _localBusy || _drafting || _sending) return;
+    if (kind == null ||
+        kind == _engine ||
+        _localBusy ||
+        _drafting ||
+        _sending) {
+      return;
+    }
     setState(() {
       _engine = kind;
       _localProgress = null;
@@ -204,18 +212,38 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
 
   void _compositionStarted() {
     final ChatReplyMessage? selected = _selected;
-    if (selected != null && _compositionAt == null && _draft.text.trim().isNotEmpty) {
+    if (selected != null &&
+        _compositionAt == null &&
+        _draft.text.trim().isNotEmpty) {
       _compositionAt = selected.at;
       _compositionBody = selected.body;
     }
   }
 
-  bool get _stale => _selected != null && _compositionAt != null &&
+  bool get _stale =>
+      _selected != null &&
+      _compositionAt != null &&
       (_compositionAt != _selected!.at || _compositionBody != _selected!.body);
+
+  bool _draftIsCurrent(
+    ChatReplyMessage target,
+    int revision,
+    String instruction,
+  ) {
+    final ChatReplyMessage? selected = _selected;
+    return mounted &&
+        revision == _draftGenerationSerial &&
+        selected?.id == target.id &&
+        selected?.at == target.at &&
+        selected?.body == target.body &&
+        _instruction.text.trim() == instruction;
+  }
 
   Future<void> _draftReply() async {
     final ChatReplyMessage? target = _selected;
     if (target == null || _localBusy || _drafting || _sending) return;
+    final int revision = ++_draftGenerationSerial;
+    final String instruction = _instruction.text.trim();
     setState(() {
       _drafting = true;
       _error = '';
@@ -223,9 +251,15 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
     });
     try {
       final String text = cleanReplyDraft(
-        await widget.onDraft(target, _instruction.text.trim()),
+        await widget.onDraft(target, instruction),
       );
       if (!mounted || text.isEmpty) throw StateError('这轮没有起草出可发送的正文');
+      if (!_draftIsCurrent(target, revision, instruction)) {
+        if (mounted) {
+          setState(() => _notice = '通知或起草要求已经变化，旧结果没有覆盖你当前的草稿。');
+        }
+        return;
+      }
       setState(() {
         _compositionAt = target.at;
         _compositionBody = target.body;
@@ -235,7 +269,9 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
             : '这条对话又有新消息了，先读最新内容，再重新起草。';
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (_draftIsCurrent(target, revision, instruction)) {
+        setState(() => _error = '$e');
+      }
     } finally {
       if (mounted) setState(() => _drafting = false);
     }
@@ -244,7 +280,14 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
   Future<void> _confirmSend() async {
     final ChatReplyMessage? target = _selected;
     final String text = _draft.text.trim();
-    if (target == null || text.isEmpty || _stale || _drafting || _sending || !target.canReply) return;
+    if (target == null ||
+        text.isEmpty ||
+        _stale ||
+        _drafting ||
+        _sending ||
+        !target.canReply) {
+      return;
+    }
     setState(() => _sending = true);
     try {
       final sent = await showDialog<bool>(
@@ -308,15 +351,14 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
 
   Widget _body() {
     final ChatReplySnapshot? snapshot = _snapshot;
-    if (snapshot == null) return const Center(child: CircularProgressIndicator());
+    if (snapshot == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
     if (!snapshot.granted) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(
-            '要由你在系统里开一次「通知使用权」，Moss 才能读到聊天消息里的回复入口。',
-            style: AppType.body,
-          ),
+          Text('要由你在系统里开一次「通知使用权」，Moss 才能读到聊天消息里的回复入口。', style: AppType.body),
           const SizedBox(height: AppSpacing.s),
           Text(
             '不读屏幕、不记录按键、不接收其它 App 的通知。'
@@ -328,7 +370,8 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
             FilledButton.icon(
               key: const ValueKey<String>('reply-open-settings'),
               onPressed: () async {
-                final String error = await widget.gateway.openPermissionSettings();
+                final String error = await widget.gateway
+                    .openPermissionSettings();
                 if (error.isNotEmpty && mounted) setState(() => _error = error);
               },
               icon: const Icon(Icons.settings_outlined, size: 18),
@@ -337,7 +380,10 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
           if (snapshot.error.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.m),
-              child: Text(snapshot.error, style: AppType.caption.copyWith(color: AppPalette.danger)),
+              child: Text(
+                snapshot.error,
+                style: AppType.caption.copyWith(color: AppPalette.danger),
+              ),
             ),
         ],
       );
@@ -379,16 +425,28 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
           for (final ChatReplyMessage message in snapshot.messages)
             Card(
               key: ValueKey<String>('reply-message-${message.id}'),
-              color: _selected?.id == message.id ? AppPalette.surfaceHi : AppPalette.surfaceAlt,
+              color: _selected?.id == message.id
+                  ? AppPalette.surfaceHi
+                  : AppPalette.surfaceAlt,
               child: ListTile(
                 selected: _selected?.id == message.id,
                 onTap: () => _select(message),
                 leading: Icon(
-                  message.canReply ? Icons.quickreply_outlined : Icons.open_in_new_outlined,
+                  message.canReply
+                      ? Icons.quickreply_outlined
+                      : Icons.open_in_new_outlined,
                   color: AppPalette.primary,
                 ),
-                title: Text(message.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(message.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+                title: Text(
+                  message.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  message.body,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
         if (_selected != null)
@@ -426,7 +484,9 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
                 key: const ValueKey<String>('reply-engine'),
                 value: _engine,
                 isExpanded: true,
-                onChanged: _localBusy || _drafting || _sending ? null : _chooseEngine,
+                onChanged: _localBusy || _drafting || _sending
+                    ? null
+                    : _chooseEngine,
                 items: const <DropdownMenuItem<ReplyEngineKind>>[
                   DropdownMenuItem<ReplyEngineKind>(
                     key: ValueKey<String>('reply-engine-online'),
@@ -450,7 +510,10 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
                 ),
             ],
             const SizedBox(height: AppSpacing.s),
-            SelectableText(message.body, style: AppType.caption.copyWith(color: AppPalette.text2)),
+            SelectableText(
+              message.body,
+              style: AppType.caption.copyWith(color: AppPalette.text2),
+            ),
             const SizedBox(height: AppSpacing.m),
             TextField(
               key: const ValueKey<String>('reply-instruction'),
@@ -466,7 +529,9 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
               alignment: Alignment.centerRight,
               child: OutlinedButton.icon(
                 key: const ValueKey<String>('reply-draft'),
-                onPressed: _localBusy || _drafting || _sending ? null : _draftReply,
+                onPressed: _localBusy || _drafting || _sending
+                    ? null
+                    : _draftReply,
                 icon: _drafting
                     ? const SizedBox(
                         width: 14,
@@ -501,7 +566,11 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
                 if (message.canReply)
                   FilledButton.icon(
                     key: const ValueKey<String>('reply-send'),
-                    onPressed: _draft.text.trim().isEmpty || _stale || _drafting || _sending
+                    onPressed:
+                        _draft.text.trim().isEmpty ||
+                            _stale ||
+                            _drafting ||
+                            _sending
                         ? null
                         : _confirmSend,
                     icon: const Icon(Icons.send_outlined, size: 17),
@@ -510,7 +579,9 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
                 else
                   FilledButton.icon(
                     key: const ValueKey<String>('reply-copy-open'),
-                    onPressed: _draft.text.trim().isEmpty || _sending ? null : _copyAndOpen,
+                    onPressed: _draft.text.trim().isEmpty || _sending
+                        ? null
+                        : _copyAndOpen,
                     icon: const Icon(Icons.copy_outlined, size: 17),
                     label: const Text('复制并打开聊天'),
                   ),
@@ -539,9 +610,13 @@ class _ChatReplyPageState extends State<ChatReplyPage> with WidgetsBindingObserv
               key: const ValueKey<String>('soul-context-open'),
               tooltip: 'SOUL 会话上下文（试用）',
               icon: const Icon(Icons.forum_outlined),
-              onPressed: () => unawaited(Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(builder: (_) => const SoulContextPage()),
-              )),
+              onPressed: () => unawaited(
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const SoulContextPage(),
+                  ),
+                ),
+              ),
             ),
         ],
       ),

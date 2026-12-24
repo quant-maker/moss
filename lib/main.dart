@@ -4165,6 +4165,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     unawaited(_send(next.text));
   }
 
+  @visibleForTesting
+  Future<String> debugSpeakUpForTesting({
+    required Settings settings,
+    required List<Message> messages,
+    http.Client Function()? clientFactory,
+    InitiativeTrigger trigger = InitiativeTrigger.afterthought,
+    InitiativeMode mode = InitiativeMode.chat,
+  }) {
+    _httpClientFactoryForTesting = clientFactory;
+    setState(() {
+      _settings = settings;
+      _messages = List<Message>.of(messages);
+      _error = null;
+    });
+    return _speakUp(trigger, mode);
+  }
+
   /// Drives the real agent loop with an in-memory conversation and a local mock
   /// HTTP client. The factory belongs to this widget state and never becomes a
   /// process-wide override; it is cleared even when the turn throws.
@@ -6664,8 +6681,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // Proactive turns are best-effort.
       return 'failed:$e';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        _drainOwnerAfterInitiative();
+      }
     }
+  }
+
+  /// A queued owner turn belongs to the next idle post-frame slot, not to this
+  /// initiative's synchronous completion path. _flushQueue keeps the usual
+  /// mounted/busy/empty guards, so an ordinary turn already owning the slot wins.
+  void _drainOwnerAfterInitiative() {
+    if (!mounted || _queue.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_flushVisual()) return;
+      _flushQueue();
+    });
   }
 
   /// Runs one proactive generation, executing any tool calls it asks for.

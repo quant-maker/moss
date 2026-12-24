@@ -57,6 +57,7 @@ object LocalMnnBridge {
 
         io.execute {
             try {
+                ensureReady()
                 val text = generate(configPath, messages, maxNewTokens)
                 main.post { result.success(text) }
             } catch (e: Throwable) {

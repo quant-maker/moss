@@ -8,11 +8,20 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.80.7';
+const String kMossVersion = '0.80.8';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes =
     <({String version, String note})>[
+      (
+        version: '0.80.8',
+        note:
+            '你反馈的两个问题，我把本机生成和聊天队列分开修了。'
+            'Kotlin 传的是 Java List 而原来的 C++ 却按数组收，修正后会按列表逐条读取原来的 role 和正文；每次生成前也都会先确保 MNN、llm 与 JNI 原生库已经加载，再进入模型，不换模型或偷偷走在线。'
+            '通知起草现在会核对选择中的通知与起草要求，旧回调不能覆盖你后来选的内容或新要求。'
+            '主动发言占忙时，你的正常输入会先排队；现在主动发言结束后也会放行它们，不让“hi”被一直搁置。'
+            '我补了 JNI 契约、通知串源和正常发言排队三类回归验证，不代表真机生成、重复场景和每一个通知的版本已经测清；请在手机上反馈具体结果。',
+      ),
       (
         version: '0.80.7',
         note:
