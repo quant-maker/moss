@@ -18,6 +18,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterActivity() {
+    private val videoDownloads = VideoDownloadBridge(this)
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         // 主人手机上 Flutter 的自动注册整个失效（见 PluginBootstrap 注释）。
@@ -78,6 +80,21 @@ class MainActivity : FlutterActivity() {
                     result.error("diag", e.message, null)
                 }
             }
+
+        // 用户明确选择/分享后暂存；真正访问仍由 Dart 侧的显式操作触发。
+        videoDownloads.attach(flutterEngine)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        videoDownloads.receive(intent)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!videoDownloads.onActivityResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     /**

@@ -52,6 +52,8 @@ import 'device/chat_reply.dart';
 import 'device/chat_reply_page.dart';
 import 'device/reply_composer.dart';
 import 'device/reply_engine_preference.dart';
+import 'device/video_download_page.dart';
+import 'device/video_link.dart';
 import 'companion/transcript.dart';
 import 'companion/turn_status.dart';
 import 'companion/changelog.dart';
@@ -1625,6 +1627,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       context,
     )?.showSnackBar(SnackBar(content: Text(text)));
   }
+
+  /// 只把主人点名的输入带进确认页；这里不访问链接、不读取视频文件。
+  Future<String> _openVideoDownload(String? url) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return '此版需要Android手机；当前环境没有打开下载中心，也没有获取或下载文件。';
+    }
+    if (!mounted || _hiddenAt != null) {
+      return '主人现在没在看这个聊天页，不能代他打开下载中心；没有获取或下载文件。';
+    }
+    final String raw = (url ?? '').trim();
+    final VideoLink? direct = raw.isEmpty ? null : inspectVideoLink(raw);
+    // A bare URL gets the same defensive normalization as the page. Share text
+    // stays intact so VideoDownloadPage can explain or parse its first URL.
+    final String initialInput = direct?.uri.toString() ?? raw;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => VideoDownloadPage(initialInput: initialInput),
+        ),
+      ),
+    );
+    return '下载中心已打开，只打开页面并未获取/下载文件；实际访问和保存由主人点按钮确认';
+  }
+
+  @visibleForTesting
+  Future<String> debugVideoDownloadToolForTesting(Map<String, dynamic> args) =>
+      _execTool('open_video_download', args);
 
   /// 手机行动页。打开它不等于获得权限，更不等于已经发出消息。
   Future<void> _openReplies() async {
@@ -3349,6 +3378,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     {
       'type': 'function',
       'function': {
+        'name': 'open_video_download',
+        'description':
+            '主人明确请求下载抖音/视频号等公开视频，或发来他有权保存的公开链接时，只打开本机下载中心，'
+            '不是下载、抓取或解析。url 只能是主人当次明确提供的链接或分享文案，不能从其它聊天内容猜出来。'
+            '打开后由主人自己点按钮确认访问、下载和保存；不支持第三方代理解析、绕过登录、验证码或 DRM，'
+            '也不要主动开展内容抓取。没有 url 也可以让主人查看已有本机视频。',
+        'parameters': {
+          'type': 'object',
+          'properties': {
+            'url': {
+              'type': 'string',
+              'description': '主人当次给出的公开视频 URL 或分享文案（可选）',
+            },
+          },
+          'required': <String>[],
+        },
+      },
+    },
+    {
+      'type': 'function',
+      'function': {
         'name': 'open_reply_center',
         'description':
             '主人要「打开聊天软件回复消息」「回复微信/QQ/SOUL 刚刚收到的消息」时，'
@@ -4560,6 +4610,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<String> _execTool(String name, Map<String, dynamic> args) async {
+    if (name == 'open_video_download') {
+      final String raw = (args['url'] ?? '').toString().trim();
+      return _openVideoDownload(raw.isEmpty ? null : raw);
+    }
     if (name == 'open_reply_center') {
       if (!mounted || _hiddenAt != null) return '主人现在没在看页面，不能代他打开通知页面。';
       await _openReplies();
@@ -7825,6 +7879,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   }),
                   onHistory: _openHistory,
                   onReplies: _openReplies,
+                  onVideoDownloads: () => unawaited(_openVideoDownload(null)),
                 ),
           body: Stack(
             children: [

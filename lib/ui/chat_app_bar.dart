@@ -30,6 +30,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.onMultiSelect,
     this.onHistory,
     this.onReplies,
+    this.onVideoDownloads,
   });
 
   static const double height = 68;
@@ -65,6 +66,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// 历史会话：翻回以前那几段接着聊。
   final VoidCallback? onHistory;
   final VoidCallback? onReplies;
+  final VoidCallback? onVideoDownloads;
 
   // 68 is the **content** height. Scaffold's `primary: true` path adds the
   // status-bar inset on top, so this widget must stay `primary`.
@@ -154,7 +156,8 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
                 onConsole: onConsole,
                 onMultiSelect: onMultiSelect,
                 onNewChat: onNewChat,
-          onReplies: onReplies,
+                onReplies: onReplies,
+                onVideoDownloads: onVideoDownloads,
                 onSettings: onSettings,
                 comfyOnline: comfyOnline,
                 onHistory: onHistory,
@@ -259,25 +262,26 @@ class _ActionIcon extends StatelessWidget {
         size: 19,
         color: accent ? AppPalette.primary : AppPalette.text2,
       ),
-      style: IconButton.styleFrom(
-        fixedSize: const Size(36, 36),
-        minimumSize: const Size(36, 36),
-        padding: EdgeInsets.zero,
-        backgroundColor: accent
-            ? AppPalette.primary.withValues(alpha: .16)
-            : Colors.white.withValues(alpha: .05),
-        hoverColor: Colors.white.withValues(alpha: .12),
-        highlightColor: Colors.white.withValues(alpha: .16),
-        shape: const CircleBorder(),
-      ).copyWith(
-        side: WidgetStatePropertyAll<BorderSide>(
-          BorderSide(
-            color: accent
-                ? AppPalette.primary.withValues(alpha: .38)
-                : Colors.white.withValues(alpha: .08),
+      style:
+          IconButton.styleFrom(
+            fixedSize: const Size(36, 36),
+            minimumSize: const Size(36, 36),
+            padding: EdgeInsets.zero,
+            backgroundColor: accent
+                ? AppPalette.primary.withValues(alpha: .16)
+                : Colors.white.withValues(alpha: .05),
+            hoverColor: Colors.white.withValues(alpha: .12),
+            highlightColor: Colors.white.withValues(alpha: .16),
+            shape: const CircleBorder(),
+          ).copyWith(
+            side: WidgetStatePropertyAll<BorderSide>(
+              BorderSide(
+                color: accent
+                    ? AppPalette.primary.withValues(alpha: .38)
+                    : Colors.white.withValues(alpha: .08),
+              ),
+            ),
           ),
-        ),
-      ),
     );
     final Color? dot = badgeColor;
     if (dot == null) return button;
@@ -316,6 +320,7 @@ class _MoreMenu extends StatelessWidget {
     required this.comfyOnline,
     this.onHistory,
     this.onReplies,
+    this.onVideoDownloads,
   });
 
   final VoidCallback onFootprints;
@@ -328,6 +333,7 @@ class _MoreMenu extends StatelessWidget {
   final bool? comfyOnline;
   final VoidCallback? onHistory;
   final VoidCallback? onReplies;
+  final VoidCallback? onVideoDownloads;
 
   @override
   Widget build(BuildContext context) {
@@ -352,6 +358,8 @@ class _MoreMenu extends StatelessWidget {
             onHistory?.call();
           case 'replies':
             onReplies?.call();
+          case 'videoDownloads':
+            onVideoDownloads?.call();
           case 'new':
             onNewChat();
           case 'settings':
@@ -363,6 +371,15 @@ class _MoreMenu extends StatelessWidget {
           PopupMenuItem<String>(
             value: 'replies',
             child: _MenuRow(icon: Icons.chat_bubble_outline, label: '手机行动'),
+          ),
+        if (onVideoDownloads != null)
+          PopupMenuItem<String>(
+            key: const ValueKey<String>('chat-video-downloads'),
+            value: 'videoDownloads',
+            child: _MenuRow(
+              icon: Icons.download_for_offline_outlined,
+              label: '下载视频',
+            ),
           ),
         PopupMenuItem<String>(
           value: 'footprints',
