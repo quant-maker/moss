@@ -46,7 +46,11 @@ def split_xmltree_line(line):
     if match is None:
         return None
     indent, kind, body = match.groups()
-    token = body.split("(", 1)[0].strip() if kind == "A" else body.split(None, 1)[0]
+    if kind == "A":
+        # Literal attributes can be `path="..."`, with no namespace/ID prefix.
+        token = re.split(r"[\s(=]", body, 1)[0]
+    else:
+        token = body.split(None, 1)[0]
     return len(indent), kind, token, body
 
 
