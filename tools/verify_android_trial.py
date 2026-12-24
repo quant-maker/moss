@@ -117,6 +117,94 @@ def binary_xml_has_string(raw, value):
     return value.encode("utf-8") in raw or value.encode("utf-16-le") in raw
 
 
+def parse_named_xml_resources(resources_dump, resource_name):
+    """Map aapt resource headers to their configured physical res/...xml files.
+
+    Handles both `spec resource 0x... xml/name` and
+    `resource 0x... xml/name: ...`, followed by `(default) res/...xml`
+    or another config/resource-file spelling containing the packaged path.
+    """
+    header = re.compile(r"^\s*(?:spec\s+)?resource\s+(0x[0-9a-fA-F]+)\s+xml/([A-Za-z0-9_]+)\b")
+    records = []
+    current = None
+    for line in resources_dump.splitlines():
+        match = header.match(line)
+        if match is not None:
+            if current is not None:
+                records.append(current)
+            current = None
+            if match.group(2) == resource_name:
+                current = {"id": match.group(1), "paths": set()}
+                current["paths"].update(re.findall(r"res/[A-Za-z0-9_./-]+\.xml", line[match.end():]))
+            continue
+        if current is not None:
+            current["paths"].update(re.findall(r"res/[A-Za-z0-9_./-]+\.xml", line))
+    if current is not None:
+        records.append(current)
+    return records
+
+
+def resource_debug_excerpt(resources_dump):
+    """Keep CI diagnostics near the named resource instead of dumping every value."""
+    lines = resources_dump.splitlines()
+    selected = []
+    seen = set()
+    for index, line in enumerate(lines):
+        if "xml/moss_download_paths" not in line:
+            continue
+        for nearby in range(max(0, index - 2), min(len(lines), index + 9)):
+            if nearby not in seen:
+                seen.add(nearby)
+                selected.append(lines[nearby])
+    return ("\n".join(selected) if selected else resources_dump[:12000])[:16000]
+
+
+def resolve_video_paths_entry(manifest_resource, resources_dump, archive_names, path_candidates):
+    """Bind provider metadata to exactly one physical XML, or block the audit.
+
+    Primary proof ties @xml/moss_download_paths and/or its typed @0x... reference
+    to the same named resource-table entry and its packaged config path. The
+    fallback is only for a symbolic-only metadata dump when the table format did
+    not expose that name: the source declaration must retain the expected name
+    and exactly one APK XML may match the scoped binary payload. Its final AXML
+    structure is still checked separately; string containment alone never passes.
+    """
+    resource_name = "moss_download_paths"
+    named_reference = re.search(r"@xml/" + resource_name + r"\b", manifest_resource) is not None
+    typed_references = set(re.findall(r"@0x[0-9a-fA-F]+", manifest_resource))
+    if not named_reference and not typed_references:
+        raise AssertionError("provider metadata is neither @xml/%s nor a typed reference" % resource_name)
+    records = parse_named_xml_resources(resources_dump, resource_name)
+    if records:
+        matching = records
+        if typed_references:
+            expected_ids = {value[2:].lower() for value in typed_references}
+            matching = [record for record in records if record["id"][2:].lower() in expected_ids]
+            if not matching:
+                raise AssertionError("manifest typed reference does not match @xml/%s resource id" % resource_name)
+        entries = sorted({path for record in matching for path in record["paths"]})
+        if len(entries) != 1:
+            raise AssertionError("@xml/%s resolves to missing/multiple paths: %r" % (resource_name, entries))
+        entry = entries[0]
+        if entry not in archive_names:
+            raise AssertionError("@xml/%s resource path is absent from APK payload: %s" % (resource_name, entry))
+        binding = "aapt_resource_table_name_and_typed_id" if typed_references else "aapt_resource_table_symbolic_name"
+        return entry, binding
+
+    # An unresolved numeric ID cannot be rescued by an arbitrary payload match.
+    if typed_references:
+        raise AssertionError("cannot resolve manifest typed reference to @xml/%s in resource table" % resource_name)
+    if not named_reference:
+        raise AssertionError("provider metadata has no symbolic @xml/%s binding" % resource_name)
+    source = Path(__file__).resolve().parent.parent.joinpath(
+        "android", "app", "src", "main", "res", "xml", "moss_download_paths.xml").read_bytes()
+    if not binary_xml_has_string(source, "moss_download_videos") or not binary_xml_has_string(source, "moss/videos/"):
+        raise AssertionError("source @xml/moss_download_paths no longer declares the scoped video payload")
+    if len(path_candidates) != 1:
+        raise AssertionError("fallback needs exactly one scoped XML candidate, got %r" % path_candidates)
+    return path_candidates[0], "symbolic_metadata_source_name_and_unique_structure_fallback"
+
+
 def verify_video_manifest(manifest_tree):
     provider_name = "androidx.core.content.FileProvider"
     expected_authority = "app.moss.moss.moss_downloads"
@@ -137,8 +225,8 @@ def verify_video_manifest(manifest_tree):
     if len(metadata) != 1:
         raise AssertionError("Missing/unsafe video FileProvider: missing scoped paths metadata")
     resource = aapt_attribute(metadata[0], "resource") or ""
-    if "@xml/moss_download_paths" not in resource:
-        raise AssertionError("Missing/unsafe video FileProvider: wrong paths resource reference")
+    if not resource:
+        raise AssertionError("Missing/unsafe video FileProvider: empty paths resource reference")
 
     activities = [section for section in xmltree_elements(rows, "activity")
                   if (aapt_string_attribute(section, "name") or "").endswith("MainActivity")]
@@ -153,10 +241,11 @@ def verify_video_manifest(manifest_tree):
                 share_filters.append(intent_filter)
     if not share_filters:
         raise AssertionError("Missing video ACTION_SEND/video/* intent filter on MainActivity")
+    return resource
 
 
-def verify_video_paths(paths_tree, paths_binary):
-    entry = "res/xml/moss_download_paths.xml"
+def verify_video_paths(paths_tree, paths_binary, entry):
+    # AGP may shorten the packaged XML path; verify the real resource content.
     for value in ("files-path", "moss/videos/"):
         if not binary_xml_has_string(paths_binary, value):
             raise AssertionError("Missing/unsafe video paths: %s lacks binary string %s" % (entry, value))
@@ -282,23 +371,48 @@ def main():
             result["current_ui_strings_present"] = True
             result["mnn_license_present"] = True
             result["bundled_chat_weights"] = weights
-            paths_entry = "res/xml/moss_download_paths.xml"
-            if paths_entry not in names:
-                raise AssertionError("Missing/unsafe video paths: APK lacks " + paths_entry)
-            paths_binary = archive.read(paths_entry)
+            path_candidates = [
+                name for name in names
+                if name.endswith(".xml")
+                and binary_xml_has_string(archive.read(name), "moss_download_videos")
+                and binary_xml_has_string(archive.read(name), "moss/videos/")
+            ]
         badge = execute([str(build_tools.joinpath("aapt")), "dump", "badging", str(args.apk)])
         if f"package: name='app.moss.moss' versionCode='{expected_code}' versionName='{expected_name}'" not in badge:
             raise AssertionError("Unexpected package/version: " + badge[:1000])
         aapt = str(build_tools.joinpath("aapt"))
         # An ACTION_SEND receiver is only a pending-input entry, never proof of an autonomous send.
         manifest_tree = execute([aapt, "dump", "xmltree", str(args.apk), "AndroidManifest.xml"])
-        verify_video_manifest(manifest_tree)
+        manifest_resource = verify_video_manifest(manifest_tree)
+        result["video_share_file_provider_metadata_resource"] = manifest_resource
         result["video_share_file_provider_present"] = True
+        print("VIDEO_PROVIDER_PATHS_METADATA_RESOURCE: " + manifest_resource, flush=True)
+        resources_command = [aapt, "dump", "resources", "--values", str(args.apk)]
+        resources_dump = execute(resources_command)
+        try:
+            paths_entry, paths_binding = resolve_video_paths_entry(
+                manifest_resource, resources_dump, names, path_candidates)
+        except Exception as exc:
+            print("VIDEO_PROVIDER_PATHS_RESOURCES_COMMAND: " + " ".join(resources_command), flush=True)
+            print("VIDEO_PROVIDER_PATHS_RESOURCES_EXCERPT:\n" + resource_debug_excerpt(resources_dump), flush=True)
+            raise AssertionError(
+                "Cannot establish provider metadata to target XML binding for %r: %s" % (manifest_resource, exc)
+            ) from exc
+        if paths_binding.endswith("fallback"):
+            # Even when the guarded fallback succeeds, retain the actual table format for CI debugging.
+            print("VIDEO_PROVIDER_PATHS_RESOURCES_COMMAND: " + " ".join(resources_command), flush=True)
+            print("VIDEO_PROVIDER_PATHS_RESOURCES_EXCERPT:\n" + resource_debug_excerpt(resources_dump), flush=True)
+        with zipfile.ZipFile(args.apk) as archive:
+            paths_binary = archive.read(paths_entry)
         paths_tree = execute([
-            aapt, "dump", "xmltree", str(args.apk), "res/xml/moss_download_paths.xml",
+            aapt, "dump", "xmltree", str(args.apk), paths_entry,
         ])
-        verify_video_paths(paths_tree, paths_binary)
+        verify_video_paths(paths_tree, paths_binary, paths_entry)
+        result["video_share_file_paths_entry"] = paths_entry
+        result["video_share_file_paths_binding"] = paths_binding
         result["video_share_files_paths_scoped"] = True
+        print("VIDEO_PROVIDER_PATHS_RESOLVED_ENTRY: " + paths_entry, flush=True)
+        print("VIDEO_PROVIDER_PATHS_BINDING: " + paths_binding, flush=True)
         signature = execute([str(build_tools.joinpath("apksigner")), "verify", "--verbose", "--print-certs", str(args.apk)])
         if ": true" not in signature:
             raise AssertionError("APK signature verification failed")
