@@ -65,6 +65,9 @@ jobs:
       - name: Test source
         run: flutter test --no-pub --concurrency=2
 
+      - name: Test tofu gameplay rules
+        run: node tools/test_tofu_model.js
+
       - name: Build APK
         run: |
           set -o pipefail

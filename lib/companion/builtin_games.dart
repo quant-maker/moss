@@ -48,6 +48,13 @@ class BuiltinGame {
 
 const List<BuiltinGame> kBuiltinGames = <BuiltinGame>[
   BuiltinGame(
+    id: 'builtin:tofu_dodge',
+    title: '豆腐别跑',
+    note: '原创 2.5D · 豆腐躲刀 / 厨师落刀 · 本地AI · 42 秒双视角小局',
+    dir: 'assets/games/tofu_dodge/',
+    entry: 'index.html',
+  ),
+  BuiltinGame(
     id: 'builtin:dust_breach',
     title: '荒漠突围',
     note: '第一人称射击 · 不限时 · 5 种武器 · 可开无敌 · 建议横屏',

@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; connect-src 'none'; media-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <title>豆腐别跑 · Moss 本地小游戏</title>
+  <style>
+    :root {
+      background: #0b1114; color: #e8f1ee; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 14px; --bg: #0b1114; --panel: #131b1f; --text: #e8f1ee;
+      --muted: #93a5a8; --gold: #d9b26a; --mint: #5fc8b4;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 300px; min-height: 100dvh; background: var(--bg); background-attachment: fixed; }
+    button { appearance: none; border: 1px solid rgba(147,165,168,.24); border-radius: 12px; background: var(--panel);
+      color: var(--text); min-height: 44px; padding: 10px 13px; font: inherit; font-size: 14px; font-weight: 650;
+      cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+    button:active { transform: translateY(1px); border-color: var(--mint); }
+    button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    button:disabled { opacity: .38; cursor: default; transform: none; }
+    button[hidden], [hidden] { display: none !important; }
+    .app { max-width: 430px; margin: auto; padding: 13px 12px 18px; }
+    .brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .brand-name { display: flex; align-items: center; gap: 9px; }
+    .brand-cube { width: 28px; height: 28px; background: var(--text); border-radius: 7px; transform: rotate(-7deg);
+      box-shadow: 5px 4px 0 var(--gold); flex: none; }
+    h1 { margin: 0; font-size: 21px; line-height: 1.2; letter-spacing: .04em; }
+    .eyebrow { margin: 0 0 4px; font-size: 12px; color: var(--muted); letter-spacing: .12em; }
+    .edition { color: var(--gold); font-size: 12px; text-align: right; line-height: 1.5; }
+    .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .mode { position: relative; border-radius: 14px; }
+    .mode small { display: block; margin-top: 2px; font-size: 12px; font-weight: 450; }
+    .mode[aria-pressed="true"] { color: var(--bg); border-color: var(--mint); background: var(--mint); }
+    .stage { position: relative; height: clamp(290px, 49dvh, 470px); overflow: hidden; border-radius: 20px;
+      border: 1px solid rgba(217,178,106,.25); background: var(--panel); isolation: isolate; }
+    canvas { width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+    .view-tag { position: absolute; top: 10px; left: 10px; z-index: 2; padding: 6px 9px; border-radius: 8px;
+      background: rgba(11,17,20,.82); border: 1px solid rgba(147,165,168,.2); color: var(--text);
+      font-size: 12px; pointer-events: none; }
+    .danger-tag { position: absolute; top: 10px; right: 10px; z-index: 2; color: var(--gold); font-size: 12px;
+      padding: 6px 8px; background: rgba(11,17,20,.82); border-radius: 8px; pointer-events: none; }
+    .hit-flash { position: absolute; inset: 0; background: var(--gold); opacity: 0; pointer-events: none; z-index: 3; }
+    .hud { padding: 10px 2px 4px; }
+    .progress-line, .role-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+    .progress-line { color: var(--muted); margin-bottom: 7px; }
+    progress { display: block; width: 100%; height: 6px; border: 0; border-radius: 6px; overflow: hidden;
+      background: var(--panel); color: var(--mint); margin-bottom: 9px; }
+    progress::-webkit-progress-bar { background: var(--panel); }
+    progress::-webkit-progress-value { background: var(--mint); border-radius: 6px; }
+    progress::-moz-progress-bar { background: var(--mint); border-radius: 6px; }
+    .role-line { margin-top: 8px; color: var(--mint); }
+    .role-line span:last-child { color: var(--muted); text-align: right; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .stat { background: var(--panel); border-radius: 10px; padding: 7px 9px; min-width: 0; }
+    .stat-label { display: block; color: var(--muted); font-size: 12px; }
+    .stat-value { display: block; margin-top: 2px; font-size: 18px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .controls { margin-top: 8px; }
+    .hint { min-height: 18px; margin: 0 0 7px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .hold-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .hold-button { min-height: 52px; background: rgba(95,200,180,.12); border-color: rgba(95,200,180,.38); touch-action: none; user-select: none; }
+    .hold-button span { margin-left: 7px; font-size: 12px; color: var(--muted); }
+    .lane-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+    .lane { min-height: 52px; padding: 7px; border-color: rgba(217,178,106,.4); background: rgba(217,178,106,.08); }
+    .lane b { color: var(--gold); font-size: 18px; margin-right: 5px; }
+    .action-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 7px; margin-top: 8px; }
+    .quiet { color: var(--muted); font-size: 13px; padding: 8px; }
+    .records { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      border-top: 1px solid rgba(147,165,168,.14); padding-top: 9px; font-size: 12px; color: var(--muted); }
+    #storage-note { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+    #storage-note.error { color: var(--gold); }
+    .overlay { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; padding: 14px;
+      background: linear-gradient(transparent 4%, rgba(11,17,20,.91) 64%); }
+    .card { width: 100%; padding: 17px; border-radius: 16px; background: rgba(19,27,31,.96);
+      border: 1px solid rgba(147,165,168,.24); box-shadow: 0 12px 34px rgba(11,17,20,.65); }
+    .card h2 { margin: 0 0 8px; color: var(--text); font-size: 21px; line-height: 1.25; }
+    .card p { margin: 0 0 9px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+    .card strong { color: var(--gold); font-weight: 650; }
+    .card .primary { width: 100%; background: var(--mint); color: var(--bg); border-color: var(--mint); margin-top: 5px; }
+    .card .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .result-stats { color: var(--text); font-size: 13px; line-height: 1.7; margin-bottom: 9px; }
+    .graphics-error { position: absolute; inset: 0; z-index: 10; display: grid; place-content: center; padding: 24px;
+      background: var(--panel); text-align: center; }
+    .graphics-error h2 { color: var(--gold); font-size: 19px; }
+    .graphics-error p { color: var(--text); line-height: 1.7; font-size: 14px; }
+    dialog { color: var(--text); background: var(--panel); border: 1px solid var(--gold); border-radius: 18px;
+      max-width: min(360px, calc(100vw - 28px)); width: 100%; padding: 20px; font-size: 14px;
+    }
+    dialog::backdrop { background: rgba(11,17,20,.78); }
+    dialog h2 { margin: 0 0 10px; font-size: 20px; }
+    dialog p { color: var(--muted); line-height: 1.6; font-size: 13px; }
+    dialog .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 17px; }
+    #confirm-switch { background: var(--gold); color: var(--bg); border-color: var(--gold); }
+    @media (orientation: landscape) and (max-height: 540px) {
+      .app { max-width: 960px; display: grid; grid-template-columns: minmax(240px, .8fr) minmax(290px, 1.2fr);
+        gap: 7px 12px; padding: 8px max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left)); }
+      .brand { grid-column: 1; margin: 0; }
+      .modes { grid-column: 1; margin: 0; }
+      .stage { grid-column: 2; grid-row: 1 / 7; height: calc(100dvh - 16px); min-height: 300px; }
+      .hud, .controls, .records, #storage-note { grid-column: 1; }
+      .hud { padding: 0; }
+      .controls { margin: 0; }
+      .records { margin: 0; }
+      #storage-note { margin: 0; }
+      .overlay { padding: 10px; }
+      .card { padding: 12px; max-width: 350px; margin: auto; }
+    }
+    @media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
+  </style>
+</head>
+<body>
+  <main class="app" aria-label="豆腐别跑本地游戏">
+    <header class="brand">
+      <div class="brand-name"><span class="brand-cube" aria-hidden="true"></span>
+        <div><p class="eyebrow">MOSS · TOY BOARD</p><h1>豆腐别跑</h1></div>
+      </div>
+      <div class="edition">原创 2.5D · 42 秒小局<br>本地小局 · 非原作官方版</div>
+    </header>
+
+    <nav class="modes" aria-label="选择游玩视角">
+      <button type="button" class="mode" id="mode-tofu" aria-pressed="true">豆腐视角</button>
+      <button type="button" class="mode" id="mode-chef" aria-pressed="false">厨师视角<small>对手 · 本地AI豆腐</small></button>
+    </nav>
+
+    <section class="stage" id="stage">
+      <canvas id="scene" aria-label="豆腐追跑视角：三维木质案板、豆腐和落刀预警" tabindex="0"></canvas>
+      <div class="view-tag" id="view-tag">豆腐视角 · 你逃</div>
+      <div class="danger-tag" id="danger-tag" hidden>留意金色落刀区</div>
+      <div class="hit-flash" id="hit-flash"></div>
+
+      <section class="overlay" id="intro-panel">
+        <div class="card">
+          <p class="eyebrow">一块案板，两种玩法</p>
+          <h2>别只看预警，要抢先一步。</h2>
+          <p id="intro-copy"><strong>豆腐视角</strong>：按住左右或直接拖动，在 42 秒内躲开落刀，抵达案板尽头。金色区域与真正碰撞范围一致。</p>
+          <button type="button" class="primary" id="start">开始 · 豆腐视角</button>
+        </div>
+      </section>
+      <section class="overlay" id="pause-panel" hidden>
+        <div class="card"><p class="eyebrow">数学时钟已停下</p><h2>喘口气，刀也停着。</h2>
+          <p>进度、移动、预警和出招冻结。切到后台也会自动暂停，返回后由你继续。</p>
+          <div class="two"><button type="button" class="primary" id="resume">继续</button><button id="pause-restart">重新开局</button></div>
+        </div>
+      </section>
+      <section class="overlay" id="end-panel" hidden>
+        <div class="card"><p class="eyebrow" id="end-kicker">本局结束</p><h2 id="end-title">完整到达！</h2>
+          <div class="result-stats" id="result-stats"></div><p id="end-copy"></p>
+          <div class="two"><button type="button" id="end-other">换边</button><button type="button" class="primary" id="end-restart">再来一局</button></div>
+        </div>
+      </section>
+      <section class="graphics-error" id="graphics-error" hidden role="alert">
+        <h2>案板暂时摆不出来</h2><p id="graphics-message">当前系统 WebView 未开启 3D 图形能力，请更新系统 WebView 或启用硬件加速后重试。</p>
+      </section>
+    </section>
+
+    <section class="hud" aria-label="本局数据">
+      <div class="progress-line"><span>案板尽头 / 存活即到达</span><span id="time-left">等待开局</span></div>
+      <progress id="journey" max="100" value="0" aria-label="前进进度"></progress>
+      <div class="stats">
+        <div class="stat"><span class="stat-label">完整度</span><span class="stat-value" id="hp">100%</span></div>
+        <div class="stat"><span class="stat-label">得分</span><span class="stat-value" id="score">0</span></div>
+        <div class="stat"><span class="stat-label" id="event-label">躲过</span><span class="stat-value" id="event-count">0</span></div>
+        <div class="stat"><span class="stat-label">剩下</span><span class="stat-value" id="seconds">42s</span></div>
+      </div>
+      <div class="role-line"><span id="role-copy">你控制豆腐 · 多活一秒是一秒</span><span id="opponent-copy">本地脚本案板</span></div>
+    </section>
+
+    <section class="controls" aria-label="游戏操作">
+      <p class="hint" id="control-hint">按住移动 · ← → / A D · 也可在案板上拖动</p>
+      <div class="hold-row" id="tofu-controls">
+        <button type="button" class="hold-button" id="hold-left" aria-label="按住向左移动">← 向左<span>A / ←</span></button>
+        <button type="button" class="hold-button" id="hold-right" aria-label="按住向右移动">向右 →<span>D / →</span></button>
+      </div>
+      <div class="lane-row" id="chef-controls" hidden>
+        <button type="button" class="lane" data-lane="0"><b>1</b>左道</button>
+        <button type="button" class="lane" data-lane="1"><b>2</b>中道</button>
+        <button type="button" class="lane" data-lane="2"><b>3</b>右道</button>
+      </div>
+      <div class="action-row">
+        <button type="button" class="quiet" id="pause" disabled>暂停 P</button>
+        <button type="button" class="quiet" id="restart">重开</button>
+        <button type="button" class="quiet" id="mute" aria-pressed="false">声音开</button>
+      </div>
+    </section>
+
+    <div class="records"><span id="best-tofu">豆腐最佳 · 尚未到达</span><span id="best-chef">厨师最佳 · 0 分</span></div>
+    <p id="storage-note" role="status">尝试读取本机最佳；不联网，也没有排行榜。</p>
+  </main>
+
+  <dialog id="switch-dialog" aria-labelledby="switch-title">
+    <h2 id="switch-title">换边，重新开始？</h2>
+    <p>当前这局还未结束。确认后将<strong id="switch-target">切换视角</strong>，本局进度、完整度与得分都会清空；已保存的两个视角最佳记录保留。</p>
+    <div class="dialog-actions"><button type="button" id="cancel-switch">留在这局</button><button type="button" id="confirm-switch">确认并新开</button></div>
+  </dialog>
+
+  <!--MOSS_THREE: bundled r157 dependency, license retained in vendor and LICENSE-three.txt.-->
+  <script src="../../vendor/three.min.js"></script>
+  <script src="model.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
