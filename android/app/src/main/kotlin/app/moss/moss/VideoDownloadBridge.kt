@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -38,8 +39,19 @@ class VideoDownloadBridge(private val activity: Activity) {
         private const val MAX_VIDEO = 512L * 1024L * 1024L
         private const val PICK_VIDEO = 27341
         private const val MAX_LINK_REDIRECTS = 5
+        private const val MAX_COOKIE = 16 * 1024
+        private val LOGIN_PAGES = mapOf(
+            "douyin" to URI("https://www.douyin.com/"),
+            "shipinhao" to URI("https://channels.weixin.qq.com/"),
+        )
+        private val COOKIE_HOSTS = setOf(
+            "www.douyin.com", "www.iesdouyin.com", "channels.weixin.qq.com",
+        )
         private val pool = Executors.newSingleThreadExecutor()
     }
+
+    private data class SessionGrant(val platform: String, val host: String, val cookie: String)
+    @Volatile private var sessionGrant: SessionGrant? = null
 
     private val stateLock = Any()
     private val pending = LinkedBlockingQueue<Map<String, Any?>>(4)
@@ -83,7 +95,18 @@ class VideoDownloadBridge(private val activity: Activity) {
                 if (url == null) return result.error("INVALID_URL", "没有提供链接", null)
                 val ticket = call.argument<String>("ticket").orEmpty()
                 val saveToGallery = call.argument<Boolean>("saveGallery") == true
-                runExclusive(result, ticket) { download(url, ticket, saveToGallery) }
+                val useSession = call.argument<Boolean>("useSession") == true
+                runExclusive(result, ticket) { download(url, ticket, saveToGallery, useSession) }
+            }
+            "loginPage" -> runAsync(result) {
+                loginPage(call.argument<String>("platform").orEmpty())
+            }
+            "authorizeSession" -> runAsync(result) {
+                authorizeSession(call.argument<String>("platform").orEmpty())
+            }
+            "clearSessionAuthorization" -> runAsync(result) {
+                sessionGrant = null
+                mapOf("cleared" to true, "siteLogout" to false)
             }
             "importUri" -> {
                 val uri = call.argument<String>("uri")
@@ -215,6 +238,52 @@ class VideoDownloadBridge(private val activity: Activity) {
         return (if (value.isEmpty()) error.javaClass.simpleName else value).take(500)
     }
 
+    private fun officialLogin(platform: String): Pair<String, URI> {
+        val normalized = platform.trim().lowercase(Locale.ROOT)
+        val uri = LOGIN_PAGES[normalized]
+            ?: throw DownloadError("UNSUPPORTED_PLATFORM", "只支持抖音或视频号的官方 WebView 登录页。")
+        return normalized to uri
+    }
+
+    /** This returns navigation metadata only; it never reads WebView cookies. */
+    private fun loginPage(platform: String): Map<String, Any?> {
+        val (normalized, uri) = officialLogin(platform)
+        return mapOf("url" to uri.toString(), "platform" to normalized)
+    }
+
+    /** Only an explicit owner tap copies the matching WebView cookie into memory. */
+    private fun authorizeSession(platform: String): Map<String, Any?> {
+        // A failed re-authorization must not retain an older usable cookie copy.
+        sessionGrant = null
+        val (normalized, uri) = officialLogin(platform)
+        val cookie = CookieManager.getInstance().getCookie(uri.toString())
+        if (cookie.isNullOrBlank()) {
+            throw DownloadError("SESSION_NOT_AVAILABLE", "官方 WebView 没有提供这个主页的会话；请确认你已亲自完成登录。这不等于账号验证失败。")
+        }
+        if (cookie.length > MAX_COOKIE || cookie.any { it != ' ' && (it < '!' || it > '~') }) {
+            throw DownloadError("SESSION_INVALID", "官方 WebView 会话内容过长或含有不能用于请求头的字符，未复制到下载器。")
+        }
+        val host = uri.host.lowercase(Locale.ROOT)
+        sessionGrant = SessionGrant(normalized, host, cookie)
+        return mapOf(
+            "authorized" to true,
+            "platform" to normalized,
+            "host" to host,
+            "scope" to "in_memory_official_host",
+        )
+    }
+
+    /** No cookie lookup occurs before authorization; other hosts remain public. */
+    private fun sessionCookie(uri: URI, useSession: Boolean): String? {
+        if (!useSession) return null
+        val grant = sessionGrant
+            ?: throw DownloadError("SESSION_REQUIRED", "本次下载请求了授权会话，但内存授权不存在或已用完，请重新明确授权。")
+        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.')
+        if (uri.scheme != "https" || uri.userInfo != null || uri.port !in setOf(-1, 443)) return null
+        if (grant.host !in COOKIE_HOSTS || host != grant.host) return null
+        return grant.cookie
+    }
+
     /** Returns whether cancellation was actually requested for the active ticket. */
     private fun cancel(ticket: String): Boolean {
         val matches = synchronized(stateLock) {
@@ -324,9 +393,10 @@ class VideoDownloadBridge(private val activity: Activity) {
         val length: Long,
     )
 
-    private fun openPublic(raw: String, redirects: Int = 0): OpenPage {
+    private fun openPublic(raw: String, redirects: Int = 0, useSession: Boolean = false): OpenPage {
         checkCancelled()
         val uri = assertSafeUrl(raw)
+        val cookie = sessionCookie(uri, useSession)
         val connection = (uri.toURL().openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = false
             connectTimeout = 15000
@@ -334,6 +404,7 @@ class VideoDownloadBridge(private val activity: Activity) {
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
             setRequestProperty("Accept", "text/html,application/xhtml+xml,video/*,application/octet-stream;q=0.9,*/*;q=0.8")
             setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6")
+            if (cookie != null) setRequestProperty("Cookie", cookie)
         }
         activeConnection = connection
         try {
@@ -349,9 +420,13 @@ class VideoDownloadBridge(private val activity: Activity) {
                     throw DownloadError("TOO_MANY_REDIRECTS", "链接转跳超过 5 次，已停止。")
                 }
                 val next = uri.resolve(location).toString()
-                return openPublic(next, redirects + 1) // The next hop performs its own DNS/IP checks.
+                // Every hop re-checks the exact grant host and does its own DNS/IP checks.
+                return openPublic(next, redirects + 1, useSession)
             }
             if (status !in 200..299) {
+                if (cookie != null && status in setOf(401, 403)) {
+                    throw DownloadError("HTTP_$status", "使用本次授权会话的请求仍返回 HTTP $status；会话可能已过期或账号无权访问，没有尝试绕过权限。")
+                }
                 throw DownloadError("HTTP_$status", "公开链接返回 HTTP $status；可能要求登录、验证码、付费访问或已失效，没有尝试绕过这些限制。")
             }
             val length = connection.contentLengthLong
@@ -503,9 +578,22 @@ class VideoDownloadBridge(private val activity: Activity) {
         }
     }
 
-    private fun download(raw: String, ticket: String, saveToGallery: Boolean): Map<String, Any?> {
+    private fun download(
+        raw: String,
+        ticket: String,
+        saveToGallery: Boolean,
+        useSession: Boolean = false,
+    ): Map<String, Any?> {
         val initial = assertSafeUrl(raw)
-        var page = openPublic(initial.toString())
+        if (useSession && sessionGrant == null) {
+            throw DownloadError("SESSION_REQUIRED", "本次下载请求了授权会话，但内存授权不存在或已用完，请重新明确授权。")
+        }
+        var page = try {
+            openPublic(initial.toString(), useSession = useSession)
+        } catch (e: Exception) {
+            if (useSession) sessionGrant = null // An attempted terminal request consumes the grant.
+            throw e
+        }
         var part: File? = null
         try {
             if (page.contentType == "text/html") {
@@ -516,7 +604,7 @@ class VideoDownloadBridge(private val activity: Activity) {
                 for (address in addresses) {
                     checkCancelled()
                     try {
-                        val opened = openPublic(address)
+                        val opened = openPublic(address, useSession = useSession)
                         if (opened.contentType == "text/html") {
                             closePage(opened)
                             lastError = DownloadError("NO_PUBLIC_VIDEO", "公开播放地址又返回了网页，没有把它当作视频。")
@@ -600,6 +688,8 @@ class VideoDownloadBridge(private val activity: Activity) {
         } finally {
             closePage(page)
             part?.delete()
+            // One owner grant covers this logical download (including hops/candidates), not later ones.
+            if (useSession) sessionGrant = null
         }
     }
 

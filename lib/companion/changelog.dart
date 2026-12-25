@@ -8,11 +8,20 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.80.8';
+const String kMossVersion = '0.80.9';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes =
     <({String version, String note})>[
+      (
+        version: '0.80.9',
+        note:
+            '你问能不能参考电脑登录后拿 Cookie 的下载办法，手机这版也接上了：在下载页打开官方页面，你自己登录，再回到原视频选择地址，明确授权本次会话，最后由你点下载。'
+            'Cookie 只从 WebView 复制到原生内存，不放进聊天、模型提示或第三方解析站，也不改你的模型、Key 或其他账户设置。'
+            '一次下载尝试会用完授权，换地址或改变输入要重新明确授权；只有 HTTPS 默认端口和完全匹配的这个官方主机才带 Cookie，CDN 和其它主机拿不到。'
+            '遇到 401/403，会按真实状态提示；Cookie 不是账号和每一个视频可访问的证明，也不能替你过验证码、付费、DRM 或 HLS 分离音视频。'
+            '这里还没有用你的账号真取到视频，先用试用包对一个正常可访问的链接验证；如果网页要求手机 App 内验证或只有受限分段流，就把实际提示告诉我。',
+      ),
       (
         version: '0.80.8',
         note:

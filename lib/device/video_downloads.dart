@@ -159,6 +159,31 @@ class VideoDownloadProgress {
 typedef VideoDownloadInvoker =
     Future<Object?> Function(String method, Map<String, dynamic> arguments);
 
+const Map<String, String> _officialLoginPages = <String, String>{
+  'douyin': 'https://www.douyin.com/',
+  'shipinhao': 'https://channels.weixin.qq.com/',
+};
+
+String? officialVideoLoginUrl(String platform) => _officialLoginPages[platform];
+
+class VideoLoginPage {
+  const VideoLoginPage({required this.platform, required this.uri});
+  final String platform;
+  final Uri uri;
+}
+
+/// A non-secret grant descriptor, never proof of account/video access.
+class VideoSessionAuthorization {
+  const VideoSessionAuthorization({
+    required this.platform,
+    required this.host,
+    required this.scope,
+  });
+  final String platform;
+  final String host;
+  final String scope;
+}
+
 /// Binary video bytes stay in native streaming IO, never in MethodChannel data.
 class VideoDownloads {
   VideoDownloads._();
@@ -213,13 +238,59 @@ class VideoDownloads {
     required String url,
     required String ticket,
     bool saveGallery = true,
+    bool useSession = false,
   }) async => _video(
     await _invoke('download', <String, dynamic>{
       'url': url,
       'ticket': ticket,
       'saveGallery': saveGallery,
+      // Omission preserves the original public protocol; native defaults false.
+      if (useSession) 'useSession': true,
     }),
   );
+
+  /// Returns only an exact official template. No cookie/session value crosses Dart.
+  static Future<VideoLoginPage> loginPage(String platform) async {
+    final String? expected = officialVideoLoginUrl(platform);
+    if (expected == null) throw ArgumentError.value(platform, 'platform');
+    final Map<Object?, Object?> result = _map(
+      await _invoke('loginPage', <String, dynamic>{'platform': platform}),
+    );
+    if (result['platform'] != platform || result['url'] != expected) {
+      throw StateError('官方登录页返回的平台或地址不匹配，已拒绝打开。');
+    }
+    return VideoLoginPage(platform: platform, uri: Uri.parse(expected));
+  }
+
+  /// Explicit owner action only; native memory alone receives the raw cookie.
+  static Future<VideoSessionAuthorization> authorizeSession(
+    String platform,
+  ) async {
+    final String? expected = officialVideoLoginUrl(platform);
+    if (expected == null) throw ArgumentError.value(platform, 'platform');
+    final Map<Object?, Object?> result = _map(
+      await _invoke('authorizeSession', <String, dynamic>{
+        'platform': platform,
+      }),
+    );
+    final String host = Uri.parse(expected).host;
+    if (result['authorized'] != true ||
+        result['platform'] != platform ||
+        result['host'] != host ||
+        result['scope'] != 'in_memory_official_host') {
+      throw StateError('没有取得当前平台、当前官方主机的有效授权回执。');
+    }
+    return VideoSessionAuthorization(
+      platform: platform,
+      host: host,
+      scope: 'in_memory_official_host',
+    );
+  }
+
+  /// Forgets only the downloader's in-memory copy; never logs out the website.
+  static Future<void> clearSessionAuthorization() async {
+    await _invoke('clearSessionAuthorization');
+  }
 
   static Future<VideoDownloadRecord> importUri(
     String uri, {

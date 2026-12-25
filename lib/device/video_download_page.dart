@@ -28,17 +28,33 @@ class _VideoDownloadPageState extends State<VideoDownloadPage> {
   bool _saveGallery = true;
   bool _cancelRequested = false;
   String _ticket = '';
+  String? _authorizedInput;
   VideoDownloadProgress? _progress;
 
   @override
   void initState() {
     super.initState();
+    _input.addListener(_resetAuthorizationOnInput);
     VideoDownloads.onProgress = _onProgress;
     unawaited(_load());
   }
 
+  void _forgetSessionGrant() {
+    unawaited(
+      VideoDownloads.clearSessionAuthorization().catchError((Object _) {}),
+    );
+  }
+
+  void _resetAuthorizationOnInput() {
+    if (_authorizedInput != null && _input.text != _authorizedInput) {
+      _authorizedInput = null;
+      _forgetSessionGrant();
+    }
+  }
+
   @override
   void dispose() {
+    if (_authorizedInput != null) _forgetSessionGrant();
     if (VideoDownloads.onProgress == _onProgress) {
       VideoDownloads.onProgress = null;
     }
@@ -88,13 +104,21 @@ class _VideoDownloadPageState extends State<VideoDownloadPage> {
       setState(() => _message = '请先粘贴有效的公开视频分享链接，不接受本地、blob 或不支持的地址。');
       return;
     }
-    final VideoLink? result = await Navigator.of(context).push<VideoLink>(
-      MaterialPageRoute<VideoLink>(builder: (_) => PublicVideoPage(link: link)),
-    );
+    final VideoSourceChoice? result = await Navigator.of(context)
+        .push<VideoSourceChoice>(
+          MaterialPageRoute<VideoSourceChoice>(
+            builder: (_) => PublicVideoPage(link: link),
+          ),
+        );
     if (result != null && mounted) {
       setState(() {
-        _input.text = result.uri.toString();
-        _message = '带回了页面显示的实际播放地址。它仍需下载和校验，还没有保存到手机。\n来源页面：${link.uri}';
+        _input.text = result.link.uri.toString();
+        _authorizedInput = result.useSession
+            ? result.link.uri.toString()
+            : null;
+        _message = result.useSession
+            ? '带回了当前地址和一次性会话授权意图。它仍需你点击下载，不保证登录有效或视频可访问。\n来源页面：${link.uri}'
+            : '带回了页面显示的实际播放地址。它仍需下载和校验，还没有保存到手机。\n来源页面：${link.uri}';
       });
     }
   }
@@ -106,9 +130,12 @@ class _VideoDownloadPageState extends State<VideoDownloadPage> {
       setState(() => _message = '无法识别这个链接。请粘贴你有权保存的公开分享网址，不能拿本地文件地址或伪造域名代替。');
       return;
     }
+    final bool useSession = _authorizedInput == link.uri.toString();
     setState(() {
       _busy = true;
-      _message = '正在访问你点名的公开链接，并核对它是不是可保存的视频…';
+      _message = useSession
+          ? '正在尝试使用你本次明确授权的会话，不保证账号或视频可访问…'
+          : '正在访问你点名的公开链接，并核对它是不是可保存的视频…';
       _ticket = '${DateTime.now().microsecondsSinceEpoch}';
       _cancelRequested = false;
       _progress = null;
@@ -118,11 +145,14 @@ class _VideoDownloadPageState extends State<VideoDownloadPage> {
         url: link.uri.toString(),
         ticket: _ticket,
         saveGallery: _saveGallery,
+        useSession: useSession,
       );
       await _accept(row);
     } catch (error) {
       if (mounted) setState(() => _message = '没有成功下载：$error');
     } finally {
+      _authorizedInput =
+          null; // Never reuse one explicit grant for another tap.
       if (mounted) {
         setState(() {
           _busy = false;
