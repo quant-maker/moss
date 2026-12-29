@@ -39,6 +39,14 @@
   let chefCamera = null;
   let activeCamera = null;
   let tofuGroup = null;
+  let tofuBody = null;
+  let garnish = null;
+  let slashFx = null;
+  let impactBlade = null;
+  let visualFailed = false;
+  let tailFrameId = 0;
+  let previousTailAt = 0;
+  const bladeItems = new Map();
   let chipMeshes = [];
   let knifePool = [];
   let particlePool = [];
@@ -103,6 +111,11 @@
       oscillator.start(now);
       oscillator.stop(now + duration + 0.02);
       oscillator.onended = function () { oscillator.disconnect(); gain.disconnect(); };
+    },
+    cut: function () {
+      // Air-borne steel first, then a short, soft contact with the wooden board.
+      this.note(1480, 0.078, 'triangle', 470);
+      this.note(235, 0.055, 'sine', 160);
     },
     suspend: function () {
       if (audioContext && audioContext.state === 'running') audioContext.suspend().catch(function () {});
@@ -221,15 +234,29 @@
     hat.traverse(function (part) { if (part.isMesh) { part.castShadow = true; part.receiveShadow = true; } });
     scene.add(hat);
 
-    // Original cream cube with four attached corners tied to actual HP hit events.
+    // Rounded convex volume; the exact triangles are retained for real plane clipping on a hit.
     tofuGroup = new THREE.Group();
-    const bodyGeometry = new THREE.BoxGeometry(Rules.RULES.tofuWidth, 0.61, Rules.RULES.tofuDepth);
-    const body = new THREE.Mesh(bodyGeometry,
-      [creamSide, creamSide, cream, creamSide, cream, creamSide]);
-    body.position.y = 0.42;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    tofuGroup.add(body);
+    const width = Rules.RULES.tofuWidth; const height = 0.61; const depth = Rules.RULES.tofuDepth;
+    const bevel = 0.035; const hw = width / 2; const hh = height / 2;
+    const outline = new THREE.Shape();
+    outline.moveTo(-hw + bevel, -hh);
+    outline.lineTo(hw - bevel, -hh); outline.quadraticCurveTo(hw, -hh, hw, -hh + bevel);
+    outline.lineTo(hw, hh - bevel); outline.quadraticCurveTo(hw, hh, hw - bevel, hh);
+    outline.lineTo(-hw + bevel, hh); outline.quadraticCurveTo(-hw, hh, -hw, hh - bevel);
+    outline.lineTo(-hw, -hh + bevel); outline.quadraticCurveTo(-hw, -hh, -hw + bevel, -hh);
+    const bodyGeometry = new THREE.ExtrudeGeometry(outline, { depth: depth - bevel * 2,
+      bevelEnabled: true, bevelSegments: 2, steps: 1, curveSegments: 3,
+      bevelSize: bevel, bevelThickness: bevel });
+    bodyGeometry.translate(0, 0, -depth / 2 + bevel);
+    tofuBody = new THREE.Mesh(bodyGeometry, cream);
+    tofuBody.position.y = 0.42;
+    tofuBody.castShadow = true;
+    tofuBody.receiveShadow = true;
+    tofuGroup.add(tofuBody);
+    try {
+      if (window.MossTofuSlash) slashFx = new window.MossTofuSlash.Presentation(THREE, scene, tofuGroup, bodyGeometry,
+        window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (error) { slashFx = null; } // Old HP chips remain a fully local graphics fallback.
     chipMeshes = [];
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (corner) {
       const chip = addBox(tofuGroup, [0.16, 0.13, 0.17],
@@ -237,7 +264,7 @@
       chip.rotation.y = corner[0] * 0.08;
       chipMeshes.push(chip);
     });
-    const garnish = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 5), teal);
+    garnish = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 5), teal);
     garnish.position.set(0.12, 0.87, -0.09);
     garnish.rotation.z = -0.65;
     tofuGroup.add(garnish);
@@ -272,9 +299,9 @@
       knifePool.push({ knife: knife, marker: marker });
     }
 
-    const crumbGeometry = new THREE.BoxGeometry(0.085, 0.085, 0.085);
-    for (let i = 0; i < 28; i += 1) {
-      const mesh = new THREE.Mesh(crumbGeometry, i % 4 === 0 ? gold : cream);
+    const crumbGeometry = new THREE.BoxGeometry(0.037, 0.031, 0.041);
+    for (let i = 0; i < 6; i += 1) {
+      const mesh = new THREE.Mesh(crumbGeometry, cream);
       mesh.visible = false;
       scene.add(mesh);
       particlePool.push({ mesh: mesh, age: 0, vx: 0, vy: 0, vz: 0 });
@@ -311,78 +338,138 @@
   function clearEffects() {
     flashUntil = -1;
     refs.hitFlash.style.opacity = '0';
+    impactBlade = null;
+    bladeItems.clear();
+    visualFailed = false;
+    if (slashFx) slashFx.reset(game.generation);
+    if (tofuBody) tofuBody.visible = true;
+    if (garnish) garnish.visible = true;
     particlePool.forEach(function (particle) { particle.mesh.visible = false; particle.age = 0; });
     knifePool.forEach(function (item) { item.knife.visible = false; item.marker.visible = false; });
   }
 
   function burst(event) {
+    // A few food crumbs at the cut, not a multicolor radial fireworks pool.
     particlePool.forEach(function (particle, index) {
-      const angle = index * 2.39996 + event.id.length;
-      const speed = 0.65 + (index % 7) * 0.15;
-      particle.age = 0.72 + (index % 3) * 0.08;
-      particle.vx = Math.cos(angle) * speed;
-      particle.vz = Math.sin(angle) * speed;
-      particle.vy = 1.35 + (index % 5) * 0.21;
-      particle.mesh.position.set(event.x, 0.52, event.z);
-      particle.mesh.scale.setScalar(0.8 + (index % 4) * 0.18);
+      const side = index % 2 ? 1 : -1;
+      particle.age = 0.42 + (index % 3) * 0.055;
+      particle.vx = (index - 2.5) * 0.035;
+      particle.vz = side * (0.18 + (index % 3) * 0.06);
+      particle.vy = 0.28 + (index % 3) * 0.085;
+      particle.mesh.position.set(event.x + (index - 2.5) * 0.025, 0.46, event.z);
+      particle.mesh.scale.setScalar(0.7 + (index % 4) * 0.13);
       particle.mesh.visible = true;
     });
-    flashUntil = game.elapsed + 0.16;
+  }
+
+  function cutFromHit(event, state) {
+    if (!slashFx || visualFailed) return;
+    try {
+      const hit = slashFx.ledger.hit(event);
+      if (!hit) return;
+      if (slashFx.cut(Object.assign(hit, { offset: hit.z - state.actor.z, mode: state.mode }))) {
+        const blades = bladeItems.get(hit.id) || [];
+        const blade = blades.reduce(function (best, candidate) {
+          return !best || Math.abs(candidate.x - hit.x) < Math.abs(best.x - hit.x) ? candidate : best;
+        }, null);
+        impactBlade = Object.assign({ item: blade ? blade.item : knifePool[0],
+          age: Math.max(0, state.elapsed - hit.strikeAt) }, hit);
+      }
+    } catch (error) {
+      // Never turn a presentation failure into a fake hit, altered score, or white screen.
+      visualFailed = true;
+      slashFx.reset(game.generation);
+      impactBlade = null;
+    }
   }
 
   function renderScene(state, dt) {
     if (!renderer || fatal) return;
     tofuGroup.position.set(state.actor.x, 0.11, state.actor.z);
-    tofuGroup.rotation.z = -state.actor.vx * 0.017;
-    tofuGroup.rotation.y = state.actor.vx * 0.012;
-    tofuGroup.visible = state.hp > 0 || state.status !== 'over';
-    chipMeshes.forEach(function (chip, index) { chip.visible = index < state.hp; });
+    const hasCuts = !!(slashFx && !visualFailed && slashFx.parts.length);
+    const focus = hasCuts ? window.MossTofuSlash.focusEnvelope(slashFx.age, slashFx.reduced) : 0;
+    tofuGroup.rotation.z = hasCuts ? 0 : -state.actor.vx * 0.017;
+    tofuGroup.rotation.y = hasCuts ? 0 : state.actor.vx * 0.012;
+    tofuBody.visible = !hasCuts;
+    garnish.visible = !hasCuts;
+    chipMeshes.forEach(function (chip, index) { chip.visible = !hasCuts && index < state.hp; });
     if (state.mode === 'tofu') {
       activeCamera = tofuCamera;
-      const shake = flashUntil > state.elapsed ? Math.sin(state.elapsed * 120) * 0.035 : 0;
-      tofuCamera.position.set(state.actor.x * 0.3 + shake, 3.5, state.actor.z + 4.75);
-      tofuCamera.lookAt(state.actor.x * 0.36, 0.22, state.actor.z - 2.4);
+      const x = state.actor.x; const z = state.actor.z;
+      const mix = (home, close) => home + (close - home) * focus;
+      tofuCamera.position.set(mix(x * 0.3, x + 0.75), mix(3.5, 1.64), mix(z + 4.75, z + 2.18));
+      tofuCamera.lookAt(mix(x * 0.36, x), mix(0.22, 0.42), mix(z - 2.4, z - 0.05));
     } else {
       activeCamera = chefCamera;
-      chefCamera.position.set(6.4, 10.5, -7.8);
-      chefCamera.lookAt(0, 0, -0.25);
+      const tx = state.actor.x * focus;
+      const ty = 0.38 * focus;
+      const tz = -0.25 + (state.actor.z + 0.25) * focus;
+      chefCamera.position.set(6.4 + tx, 10.5 + ty, -7.8 + tz + 0.25);
+      chefCamera.lookAt(tx, ty, tz);
+      chefCamera.zoom = 1 + focus * 0.95;
+      chefCamera.updateProjectionMatrix();
     }
+    bladeItems.clear();
     let poolIndex = 0;
     state.attacks.forEach(function (attack) {
       attack.xs.forEach(function (x) {
         const item = knifePool[poolIndex++];
         if (!item) return;
+        if (!bladeItems.has(attack.id)) bladeItems.set(attack.id, []);
+        bladeItems.get(attack.id).push({ item: item, x: x });
         const warningPhase = state.elapsed < attack.strikeAt;
         const fraction = warningPhase ? (state.elapsed - attack.warningAt) / (attack.strikeAt - attack.warningAt) :
           (state.elapsed - attack.strikeAt) / (attack.activeUntil - attack.strikeAt);
+        const until = Math.max(0, attack.strikeAt - state.elapsed);
+        const incoming = warningPhase ? Math.min(1, Math.max(0, (0.18 - until) / 0.18)) : 1;
+        const y = warningPhase ? 2.4 + Math.sin(state.elapsed * 9) * 0.035 * (1 - incoming) - 2.21 * incoming * incoming * incoming :
+          0.19 + Math.pow(Math.max(0, fraction - 0.30) / 0.70, 2) * 2.2;
         item.marker.visible = true;
         item.marker.position.set(x, 0.174, attack.z);
         item.marker.scale.set(attack.width, attack.depth, 1);
-        item.marker.material.opacity = warningPhase ? 0.2 + Math.max(0, fraction) * 0.4 : 0.7;
+        item.marker.material.color.set(warningPhase ? '#d9b26a' : '#c6f2ff');
+        item.marker.material.opacity = warningPhase ? 0.18 + Math.max(0, fraction) * 0.33 : 0.25;
         item.knife.visible = true;
-        item.knife.position.set(x, warningPhase ? 2.4 + Math.sin(state.elapsed * 9) * 0.08 : 0.19 + fraction * 2.2, attack.z);
+        item.knife.position.set(x, y, attack.z);
         item.knife.scale.set(attack.width / 1.2, 1, 1);
-        item.knife.rotation.z = warningPhase ? Math.sin(state.elapsed * 5) * 0.04 : 0;
+        item.knife.rotation.z = -incoming * 0.1;
       });
     });
     for (; poolIndex < knifePool.length; poolIndex += 1) {
       knifePool[poolIndex].knife.visible = false;
       knifePool[poolIndex].marker.visible = false;
     }
+    if (impactBlade && impactBlade.item) {
+      impactBlade.age += dt;
+      const active = impactBlade.age < 0.20;
+      impactBlade.item.knife.visible = active;
+      impactBlade.item.marker.visible = active;
+      if (active) {
+        // Keep the real blade on the event's exact plane until it has passed through the tofu.
+        const rise = Math.max(0, impactBlade.age - 0.045);
+        impactBlade.item.knife.position.set(impactBlade.x, 0.19 + rise * rise * 67, impactBlade.z);
+        impactBlade.item.knife.rotation.z = -0.1;
+        impactBlade.item.marker.material.opacity = 0.12;
+      }
+    }
     if (dt > 0) {
+      if (slashFx) {
+        try { slashFx.update(dt); } catch (error) { visualFailed = true; slashFx.reset(state.generation); }
+      }
       particlePool.forEach(function (particle) {
         if (!particle.mesh.visible) return;
         particle.age -= dt;
         if (particle.age <= 0) { particle.mesh.visible = false; return; }
-        particle.vy -= 5.4 * dt;
+        particle.vy -= 4.8 * dt;
         particle.mesh.position.x += particle.vx * dt;
-        particle.mesh.position.y = Math.max(0.22, particle.mesh.position.y + particle.vy * dt);
+        particle.mesh.position.y = Math.max(0.19, particle.mesh.position.y + particle.vy * dt);
         particle.mesh.position.z += particle.vz * dt;
-        particle.mesh.rotation.x += dt * 4;
-        particle.mesh.rotation.z += dt * 3;
+        if (particle.mesh.position.y === 0.19) { particle.vy = 0; particle.vx *= 0.85; particle.vz *= 0.85; }
+        particle.mesh.rotation.x += dt * 2;
+        particle.mesh.rotation.z += dt * 1.5;
       });
     }
-    refs.hitFlash.style.opacity = flashUntil > state.elapsed ? '0.13' : '0';
+    refs.hitFlash.style.opacity = '0';
     renderer.render(scene, activeCamera);
   }
 
@@ -460,7 +547,7 @@
     });
     refs.intro.hidden = state.status !== 'ready' || fatal;
     refs.pausePanel.hidden = state.status !== 'paused' || fatal || refs.dialog.open;
-    refs.endPanel.hidden = state.status !== 'over' || fatal;
+    refs.endPanel.hidden = state.status !== 'over' || fatal || !!(slashFx && slashFx.holdResult());
     refs.endOther.textContent = tofu ? '换当厨师' : '换当豆腐';
     if (state.status === 'over') { persistResult(state); presentResult(state); }
     updateBest();
@@ -469,17 +556,39 @@
   function consumeEvents() {
     game.drainEvents().forEach(function (event) {
       if (event.generation !== game.generation) return;
-      if (event.type === 'warning') audio.note(295, 0.09, 'triangle', 245);
-      if (event.type === 'hit') { burst(event); audio.note(155, 0.13, 'triangle', 78); }
+      if (event.type === 'warning') {
+        if (slashFx) slashFx.ledger.warn(event, event.generation);
+        audio.note(295, 0.045, 'sine', 335);
+      }
+      if (event.type === 'hit') { cutFromHit(event, game.snapshot()); burst(event); audio.cut(); }
       if (event.type === 'dodge') audio.note(610, 0.09, 'sine', 790);
       if (event.type === 'finish') audio.note(event.winner === game.mode ? 660 : 220, 0.18, 'sine', event.winner === game.mode ? 930 : 145);
     });
   }
 
+  function scheduleEffectTail() {
+    if (!tailFrameId && !fatal && !document.hidden && slashFx && slashFx.needsFrames()) {
+      tailFrameId = requestAnimationFrame(effectTail);
+    }
+  }
+
+  function effectTail(now) {
+    tailFrameId = 0;
+    if (fatal || document.hidden || !slashFx) { previousTailAt = 0; return; }
+    const raw = previousTailAt ? (now - previousTailAt) / 1000 : 0;
+    previousTailAt = now;
+    const dt = Number.isFinite(raw) ? Math.min(Math.max(0, raw), Rules.RULES.maxDt) : 0;
+    // Presentation only: do not step, pause, resume, score, or restart the model here.
+    renderScene(game.snapshot(), dt);
+    syncUI();
+    if (slashFx.needsFrames()) scheduleEffectTail(); else previousTailAt = 0;
+  }
+
   function stopFrames() {
     if (frameId) cancelAnimationFrame(frameId);
-    frameId = 0;
-    previousFrameAt = 0;
+    if (tailFrameId) cancelAnimationFrame(tailFrameId);
+    frameId = 0; tailFrameId = 0;
+    previousFrameAt = 0; previousTailAt = 0;
     game.releaseInputs();
     dragPointer = null;
   }
@@ -500,7 +609,7 @@
     renderScene(state, dt);
     syncUI();
     if (state.status === 'running') scheduleFrame();
-    else previousFrameAt = 0;
+    else { previousFrameAt = 0; previousTailAt = 0; scheduleEffectTail(); }
   }
 
   function beginRound(mode) {
@@ -730,6 +839,12 @@
       listeners.abort();
       if (resizeObserver) resizeObserver.disconnect();
       audio.suspend();
+      if (slashFx) slashFx.dispose();
+      if (tofuBody) {
+        tofuBody.geometry.dispose();
+        if (Array.isArray(tofuBody.material)) tofuBody.material.forEach(function (m) { m.dispose(); });
+        else tofuBody.material.dispose();
+      }
       if (renderer) renderer.dispose();
     },
     snapshot: function () { return game.snapshot(); }

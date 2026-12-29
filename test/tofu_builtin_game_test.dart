@@ -20,15 +20,15 @@ void main() {
     expect(game.landscapeHint, isFalse);
     expect(game.entryAsset, '${root}index.html');
     expect(loadBuiltinEntry('builtin:tofu_dodge'), '${root}index.html');
-    // These values intentionally distinguish 0.81.0 from 0.810 and 0.80.10.
-    const String expected = 'version: 0.81.0+810';
+    // These values intentionally distinguish 0.81.1 from 0.810 and 0.80.10.
+    const String expected = 'version: 0.81.1+811';
     final String pubspec = File('pubspec.yaml').readAsStringSync();
     expect(pubspec.replaceAll('\r\n', '\n'), contains('\n$expected\n'));
     expect(pubspec, isNot(contains('version: 0.810+810')));
-    expect(kMossVersion, '0.81.0');
+    expect(kMossVersion, '0.81.1');
     expect(kChangeNotes.first.version, kMossVersion);
     expect(
-      kChangeNotes.where((item) => item.version == '0.81.0'),
+      kChangeNotes.where((item) => item.version == '0.81.1'),
       hasLength(1),
     );
     expect(pubspec, contains('- $root'));
@@ -40,10 +40,29 @@ void main() {
     final String html = entry.readAsStringSync();
     expect(html, contains('src="../../vendor/three.min.js"'));
     expect(html, contains('src="model.js"'));
+    expect(html, contains('src="slash_fx.js"'));
     expect(html, contains('src="game.js"'));
+    expect(
+      html.indexOf('src="model.js"'),
+      lessThan(html.indexOf('src="slash_fx.js"')),
+    );
+    expect(
+      html.indexOf('src="slash_fx.js"'),
+      lessThan(html.indexOf('src="game.js"')),
+    );
     expect(html, contains('<!--MOSS_THREE'));
     expect(File('${root}model.js').lengthSync(), greaterThan(5000));
     expect(File('${root}game.js').lengthSync(), greaterThan(5000));
+    final String slash = File('${root}slash_fx.js').readAsStringSync();
+    expect(slash.length, greaterThan(5000));
+    expect(slash, contains('clipTriangles'));
+    expect(slash, contains('CutLedger'));
+    expect(slash, contains('focusEnvelope'));
+    final String slashSuite = File(
+      'tools/test_tofu_slash_fx.js',
+    ).readAsStringSync();
+    expect(slashSuite, contains('node:assert/strict'));
+    expect(slashSuite, contains('require(path.join(ROOT'));
     final String vendor = File('assets/vendor/three.min.js').readAsStringSync();
     expect(vendor, contains('@license'));
     expect(vendor, contains('Copyright 2010-2023 Three.js Authors'));
@@ -118,6 +137,9 @@ void main() {
     expect(controller, contains('AudioContext'));
     expect(controller, contains("muted = !muted"));
     expect(controller, contains("event.type === 'hit'"));
+    expect(controller, contains('slashFx.ledger.warn(event, event.generation)'));
+    expect(controller, contains('slashFx.ledger.hit(event)'));
+    expect(controller, contains('game.requestStrike(lane)'));
     expect(controller, contains('AI豆腐'));
     expect(model, contains('local_scripted_ai'));
     expect(model, contains("this.mode === 'chef'"));

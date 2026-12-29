@@ -25,7 +25,7 @@ $snap = Join-Path $root 'flutter\bin\cache\flutter_tools.snapshot'
 Push-Location $repo
 try {
   Log 'flutter build web --release'
-  & $dart $snap build web --release --pwa-strategy=none --no-wasm-dry-run 2>&1 |
+  & $dart $snap build web --release --pwa-strategy=none --no-wasm-dry-run --no-web-resources-cdn 2>&1 |
     ForEach-Object { Log "  $_" }
   if ($LASTEXITCODE -ne 0) { throw 'flutter build web failed' }
 

@@ -68,6 +68,9 @@ jobs:
       - name: Test tofu gameplay rules
         run: node tools/test_tofu_model.js
 
+      - name: Test tofu blade geometry and effects
+        run: node tools/test_tofu_slash_fx.js
+
       - name: Build APK
         run: |
           set -o pipefail

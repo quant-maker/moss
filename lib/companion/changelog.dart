@@ -8,11 +8,19 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.81.0';
+const String kMossVersion = '0.81.1';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes =
     <({String version, String note})>[
+      (
+        version: '0.81.1',
+        note:
+            '你说不要烟花式的虚晃刀光，这版把刀光收成贴着真实落刀处快速掠过的细线。'
+            '只有真正命中才直接裁开当前豆腐网格，沿刀口补上乳白微孔的新截面，再让两块轻轻分开；镜头短暂靠近后回来，掉血和得分仍按原来的规则。'
+            '这些几何、材质和短音效都在本机生成，没有新增外部贴图或音频文件，也不需要 Cookie 或联网特效资源。'
+            '截面仍是程序化食物质感，不是摄影还原；OPPO 上的帧率、触摸和实际声音还等你试用，不把网页验证说成已经验证真机。',
+      ),
       (
         version: '0.81.0',
         note:
