@@ -109,7 +109,7 @@
       if (!event || !Number.isInteger(generation) || !event.id || !Array.isArray(event.xs)) return;
       if (generation !== this.round) this.reset(generation);
       this.pending.set(event.id, { id: event.id, xs: event.xs.slice(), z: event.z,
-        width: event.width, depth: event.depth, warningAt: event.warningAt, strikeAt: event.strikeAt });
+        width: event.width, depth: event.depth, targetZ: event.z, warningAt: event.warningAt, strikeAt: event.strikeAt });
     }
     hit(event) {
       if (!event || event.generation !== this.round || !this.pending.has(event.id) || this.done.has(event.id) ||
@@ -117,6 +117,7 @@
       this.done.add(event.id);
       return Object.assign(this.pending.get(event.id), { x: event.x, z: event.z, hp: event.hp });
     }
+    known(id) { return this.pending.get(id) || null; }
     blade(id) {
       if (!this.done.has(id)) return null;
       return this.pending.get(id);
@@ -127,6 +128,25 @@
     if (reducedMotion || !Number.isFinite(age) || age <= 0) return 0;
     const ease = t => { const x = Math.max(0, Math.min(1, t)); return x * x * (3 - 2 * x); };
     return ease(age / 0.06) * (1 - ease((age - 0.30) / 0.40));
+  }
+
+  /** Source is the existing chef station's board-facing socket; target is a warned lane. */
+  function incomingTrajectory(attack, progress) {
+    const f = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
+    const tipF = f * f * (3 - 2 * f);
+    const tailF = Math.max(0, f - 0.20); const tailEase = tailF * tailF * (3 - 2 * tailF);
+    const origin = [0, 1.25, -5.02];
+    const xs = Array.isArray(attack.xs) ? attack.xs : [];
+    const x = Number.isFinite(attack.x) ? attack.x : (Number.isFinite(xs[0]) ? xs[0] : 0);
+    const z = Number.isFinite(attack.targetZ) ? attack.targetZ : (Number.isFinite(attack.z) ? attack.z : origin[2]);
+    const destination = [x, 0.54, z];
+    const move = (t, component) => t === 0 ? origin[component] : t === 1 ? destination[component] :
+      origin[component] + (destination[component] - origin[component]) * t;
+    const tail = [0, 1, 2].map(i => move(tailEase, i));
+    const tip = [0, 1, 2].map(i => move(tipF, i));
+    const direction = tip.map((value, i) => value - tail[i]);
+    const length = Math.hypot.apply(null, direction);
+    return { origin, tip, tail, direction, length, tipF };
   }
 
   function qiEnvelope(age) {
@@ -166,6 +186,20 @@
     this.capMaterial = new THREE.MeshPhysicalMaterial({ color: '#fff9e8', map: this.capTexture,
       bumpMap: this.capTexture, bumpScale: 0.011, roughness: 0.50, clearcoat: 0.24, clearcoatRoughness: 0.27 });
     this.source = trianglesOf(bodyGeometry);
+    // An actual thin 3D segment from the chef socket to this attack's warned plane.
+    this.flightGeometry = new THREE.CylinderGeometry(0.009, 0.009, 1, 5, 1, true);
+    this.flightHaloGeometry = new THREE.CylinderGeometry(0.022, 0.022, 1, 5, 1, true);
+    this.flightUp = new THREE.Vector3(0, 1, 0); this.flightDirection = new THREE.Vector3();
+    this.flight = [];
+    for (let i = 0; i < 4; i += 1) {
+      const group = new THREE.Group(); group.visible = false; scene.add(group);
+      const core = new THREE.Mesh(this.flightGeometry, new THREE.MeshBasicMaterial({ color: '#e9ffff',
+        transparent: true, opacity: 0, depthWrite: false, depthTest: false, toneMapped: false }));
+      const halo = new THREE.Mesh(this.flightHaloGeometry, new THREE.MeshBasicMaterial({ color: '#9edcf4',
+        transparent: true, opacity: 0, depthWrite: false, depthTest: false, toneMapped: false }));
+      group.add(halo); group.add(core);
+      this.flight.push({ group, core, halo, from: new THREE.Vector3(), to: new THREE.Vector3() });
+    }
     // A narrow tube, not a screen-facing cone: it occupies the blade's actual contact plane.
     const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(-0.69, -0.10, 0),
       new THREE.Vector3(-0.3, 0.10, 0), new THREE.Vector3(0.22, 0.11, 0),
@@ -185,6 +219,7 @@
   Presentation.prototype.reset = function (generation) {
     this.parts.forEach(this.disposePart, this); this.parts = []; this.age = 0; this.lastHit = 0;
     this.ledger.reset(generation || 0); this.failed = false;
+    this.flight.forEach(item => { item.group.visible = false; });
     this.qi.forEach(item => { item.group.visible = false; item.age = 1; });
   };
 
@@ -235,7 +270,35 @@
     return true;
   };
 
-  Presentation.prototype.update = function (dt) {
+  Presentation.prototype.updateIncoming = function (state) {
+    let slotIndex = 0;
+    this.ledger.pending.forEach((warning, id) => {
+      if (slotIndex >= this.flight.length) return;
+      const strikeAt = warning.strikeAt;
+      // A queued warning, not guessed collision, authorizes only this short source-to-lane flight.
+      const fraction = (state.elapsed - (strikeAt - 0.18)) / 0.18;
+      if (!(fraction > 0) || state.elapsed > strikeAt + 0.16 || state.generation !== this.ledger.round) return;
+      const lanes = Array.isArray(warning.xs) ? warning.xs : [warning.x];
+      lanes.forEach(x => {
+        const slot = this.flight[slotIndex++];
+        if (!slot) return;
+        const beam = incomingTrajectory({ xs: [x], targetZ: warning.targetZ }, fraction);
+        slot.group.visible = beam.length > 0;
+        if (!slot.group.visible) return;
+        slot.from.fromArray(beam.tail); slot.to.fromArray(beam.tip);
+        slot.group.position.copy(slot.from).add(slot.to).multiplyScalar(0.5);
+        this.flightDirection.subVectors(slot.to, slot.from).normalize();
+        slot.group.quaternion.setFromUnitVectors(this.flightUp, this.flightDirection);
+        slot.group.scale.set(1, beam.length, 1);
+        const fade = state.elapsed <= strikeAt ? 1 : Math.max(0, 1 - (state.elapsed - strikeAt) / 0.16);
+        slot.core.material.opacity = 0.92 * fade; slot.halo.material.opacity = 0.13 * fade;
+      });
+    });
+    for (; slotIndex < this.flight.length; slotIndex += 1) this.flight[slotIndex].group.visible = false;
+  };
+
+  Presentation.prototype.update = function (dt, state) {
+    if (state) this.updateIncoming(state);
     this.age += dt;
     this.parts.forEach(part => {
       part.age += dt; const env = qiEnvelope(part.age); const gap = this.reduced ? env.gap * 0.5 : env.gap;
@@ -258,9 +321,11 @@
   Presentation.prototype.holdResult = function () { return this.parts.length && this.age < 0.85; };
   Presentation.prototype.needsFrames = function () { return this.parts.length && this.age < 1.15; };
   Presentation.prototype.dispose = function () {
+    this.flight.forEach(item => { this.scene.remove(item.group); item.core.material.dispose(); item.halo.material.dispose(); });
+    this.flightGeometry.dispose(); this.flightHaloGeometry.dispose();
     this.reset(0); this.qi.forEach(item => { this.scene.remove(item.group); item.core.material.dispose(); item.halo.material.dispose(); });
     this.qiGeometry.dispose(); this.qiHaloGeometry.dispose(); this.outerMaterial.dispose(); this.capMaterial.dispose(); this.capTexture.dispose();
   };
 
-  return { clipTriangles, trianglesOf, CutLedger, Presentation, focusEnvelope, qiEnvelope, makeGeometry };
+  return { clipTriangles, trianglesOf, CutLedger, Presentation, focusEnvelope, incomingTrajectory, qiEnvelope, makeGeometry };
 }));

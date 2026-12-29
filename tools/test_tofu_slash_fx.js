@@ -146,13 +146,14 @@ test('08 local HTML loads the original helper in the required order; game has mo
   assert.match(source, /slashFx\.ledger\.hit\(event\)/);
   const browser = {}; vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'assets/games/tofu_dodge/slash_fx.js'), 'utf8'), browser);
   assert.equal(typeof browser.MossTofuSlash.clipTriangles, 'function');
+  assert.equal(typeof browser.MossTofuSlash.incomingTrajectory, 'function');
 });
 test('09 reset releases owned fragment geometries and removes their owning groups', function () {
   let disposed = 0; let removed = 0;
   const geometry = { dispose: () => { disposed += 1; } };
   const part = { group: { children: [{ geometry }, { geometry }] } };
   const live = Object.create(fx.Presentation.prototype);
-  live.parts = [part]; live.qi = [{ age: 0, group: { visible: true } }]; live.ledger = new fx.CutLedger();
+  live.parts = [part]; live.qi = [{ age: 0, group: { visible: true } }]; live.ledger = new fx.CutLedger(); live.flight = [];
   live.tofuGroup = { remove: group => { assert.equal(group, part.group); removed += 1; } };
   live.reset(7);
   assert.equal(disposed, 2); assert.equal(removed, 1); assert.equal(live.parts.length, 0);
@@ -166,6 +167,38 @@ test('10 contact focus is bounded, returns home, and respects reduced motion', f
   assert.ok(fx.focusEnvelope(0.18) > 0.98); assert.ok(fx.focusEnvelope(0.50) > 0 && fx.focusEnvelope(0.50) < 1);
   assert.equal(fx.focusEnvelope(0.70), 0); assert.equal(fx.focusEnvelope(0.18, true), 0);
   for (let i = 0; i <= 100; i += 1) assert.ok(fx.focusEnvelope(i / 100) >= 0 && fx.focusEnvelope(i / 100) <= 1);
+});
+test('11 incoming trajectory grows from chef to exact lane, stays finite and ends at strike', function () {
+  const attack = { xs: [-2], targetZ: 2.25 };
+  const atZero = fx.incomingTrajectory(attack, 0);
+  assert.deepEqual(atZero.origin, [0, 1.25, -5.02]); assert.equal(atZero.length, 0);
+  const middle = fx.incomingTrajectory(attack, 0.5);
+  assert.ok(middle.tip[2] > atZero.tip[2] && middle.tip[2] < 2.25);
+  assert.ok(middle.length > 0 && middle.length < Math.hypot(2, 0.71, 7.27));
+  const end = fx.incomingTrajectory(attack, 1);
+  assert.deepEqual(end.tip, [-2, 0.54, 2.25]);
+  const trailFraction = (1 - 0.20) ** 2 * (3 - 2 * (1 - 0.20));
+  assert.ok(Math.abs(end.length - (1 - trailFraction) * Math.hypot(-2, 0.54 - 1.25, 2.25 + 5.02)) < 1e-9);
+  for (let i = -10; i < 30; i += 1) {
+    const point = fx.incomingTrajectory({ xs: [0], targetZ: -5.02 }, i / 20);
+    [...point.origin, ...point.tip, ...point.tail, ...point.direction].forEach(value => assert.ok(Number.isFinite(value)));
+    assert.ok(point.tip[2] <= 2.25 && point.length >= 0);
+  }
+  const invalid = fx.incomingTrajectory({ xs: [0], targetZ: -5.02 }, NaN);
+  assert.equal(invalid.length, 0, 'degenerate source and invalid progress are not NaN');
+});
+
+test('12 trajectory evaluation alone cannot change model HP or score during an unresolved warning', function () {
+  const game = new rules.Game({ autoKnives: false, seed: 51941 }); game.start('tofu');
+  for (let i = 0; i < 26; i += 1) game.step(0.05);
+  const queued = game.requestStrike(1).attack; const before = game.snapshot();
+  const ray = fx.incomingTrajectory(queued, 1);
+  assert.deepEqual(ray.tip, [queued.xs[0], 0.54, queued.z]);
+  const after = game.snapshot();
+  assert.equal(after.hp, before.hp); assert.equal(after.score, before.score); assert.equal(after.hits, 0);
+  assert.equal(ray.hp, undefined, 'visual geometry has no damage payload');
+  const generic = JSON.stringify(queued);
+  fx.incomingTrajectory(queued, 0.5); assert.equal(JSON.stringify(queued), generic, 'warning data is not mutated');
 });
 console.log('\nPassed ' + passed + ' geometry/event checks with Node ' + process.version + '.');
 console.log('These validate the pure seam, not visible materials, audio output, or phone GPU performance.');

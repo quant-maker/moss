@@ -8,11 +8,19 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.81.1';
+const String kMossVersion = '0.81.2';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes =
     <({String version, String note})>[
+      (
+        version: '0.81.2',
+        note:
+            '你指出剑气要有明确的来向，这版让一道细线从厨师站位前沿，沿着案板推进到提前选定的刀道，不再只在豆腐身边起一圈光。'
+            '推进只发生在出招前很短的时间窗，抵达落点仍由原本的真实碰撞结算决定；躲开时刀光熄灭，不会额外切中或加分。'
+            '真实命中继续保留豆腐网格截面、温和分离和短暂镜头聚焦，没有新增外部贴图或音频文件，也不需要联网特效资源。'
+            '这仍是程序化表现，不是摄影还原；OPPO 上的帧率、触摸和实际音色还要等你试用，不能把网页验证当成真机验收。',
+      ),
       (
         version: '0.81.1',
         note:

@@ -454,7 +454,7 @@
     }
     if (dt > 0) {
       if (slashFx) {
-        try { slashFx.update(dt); } catch (error) { visualFailed = true; slashFx.reset(state.generation); }
+        try { slashFx.update(dt, state); } catch (error) { visualFailed = true; slashFx.reset(state.generation); }
       }
       particlePool.forEach(function (particle) {
         if (!particle.mesh.visible) return;
