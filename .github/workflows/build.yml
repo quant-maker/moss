@@ -120,6 +120,21 @@ jobs:
           done
           [ "$count" -eq 1 ]
 
+      # Exercise delivery with fake SMTP only; these tests never contact an SMTP server.
+      - name: Test trial APK email delivery
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 -m unittest tools.test_send_trial_apk
+
+      # Secrets MUST be configured in quant-maker/moss. Actions secrets in
+      # quant-maker/qingyu-ime do not transfer between repositories.
+      - name: Email verified trial APK
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python3 tools/send_trial_apk.py --out-dir out --report out/trial-audit.json
+
       # 手动试验即使验包失败，也保留实际 APK 和报告作诊断；不把失败标成成功。
       - uses: actions/upload-artifact@v4
         if: always()
