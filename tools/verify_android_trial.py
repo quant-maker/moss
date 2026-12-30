@@ -249,16 +249,36 @@ def resource_debug_excerpt(resources_dump):
     return ("\n".join(selected) if selected else resources_dump[:12000])[:16000]
 
 
-def verify_loopback_network_policy(manifest_tree, network_tree):
-    """AAPT-level proof that cleartext is limited to the exact loopback domains."""
+def verify_loopback_network_policy(manifest_tree, network_tree, resources_dump,
+                                   resource_table_bytes, network_entry):
+    """Resolve both symbolic and typed Qingyu resource bindings before checking policy."""
     applications = xmltree_elements(xmltree_rows(manifest_tree), "application")
     if len(applications) != 1:
-        raise AssertionError("Expected one application for Qingyu cleartext policy")
+        raise AssertionError("Expected exactly one application in AndroidManifest")
     app = applications[0]
     if aapt_boolean_attribute(app, "usesCleartextTraffic") is not False:
         raise AssertionError("Global usesCleartextTraffic must be false")
-    if aapt_string_attribute(app, "networkSecurityConfig") != "network_security_config":
+    declaration = aapt_attribute(app, "networkSecurityConfig") or ""
+    symbolic = "@xml/network_security_config" in declaration
+    typed = re.search(r"@0x([0-9a-fA-F]+)", declaration)
+    if not symbolic and typed is None:
         raise AssertionError("Missing scoped network_security_config binding")
+    records = parse_named_xml_resources(resources_dump, "network_security_config")
+    matching = records
+    if typed is not None:
+        expected_id = int(typed.group(1), 16)
+        matching = [record for record in matching if int(record["id"], 16) == expected_id]
+    matching = [record for record in matching
+                if record["package"] in (None, "app.moss.moss")]
+    if not matching:
+        raise AssertionError("network_security_config resource binding failed")
+    resolved_paths = set()
+    for record in matching:
+        resolved_paths.update(record["paths"])
+        for data_index in record["data_indices"]:
+            resolved_paths.add(resource_table_string(resource_table_bytes, data_index))
+    if len(matching) > 1 or (resolved_paths and network_entry not in resolved_paths):
+        raise AssertionError("network_security_config resource does not resolve to its actual XML")
     rows = xmltree_rows(network_tree)
     base = xmltree_elements(rows, "base-config")
     if len(base) != 1 or aapt_boolean_attribute(base[0], "cleartextTrafficPermitted") is not False:
@@ -520,15 +540,17 @@ def main():
         if len(network_candidates) != 1:
             raise AssertionError("Expected exactly one packaged loopback network XML: %r" % network_candidates)
         network_tree = execute([aapt, "dump", "xmltree", str(args.apk), network_candidates[0]])
-        verify_loopback_network_policy(manifest_tree, network_tree)
-        result["qingyu_loopback_cleartext_only"] = True
-        print("QINGYU_LOOPBACK_NETWORK_POLICY:\n" + network_tree, flush=True)
         manifest_resource = verify_video_manifest(manifest_tree)
         result["video_share_file_provider_metadata_resource"] = manifest_resource
         result["video_share_file_provider_present"] = True
         print("VIDEO_PROVIDER_PATHS_METADATA_RESOURCE: " + manifest_resource, flush=True)
         resources_command = [aapt, "dump", "resources", str(args.apk)]
         resources_dump = execute(resources_command)
+        print("QINGYU_LOOPBACK_NETWORK_POLICY:\n" + network_tree, flush=True)
+        verify_loopback_network_policy(
+            manifest_tree, network_tree, resources_dump, resource_table_bytes,
+            network_candidates[0])
+        result["qingyu_loopback_cleartext_only"] = True
         try:
             paths_entry, paths_binding = resolve_video_paths_entry(
                 manifest_resource, resources_dump, resource_table_bytes, names, path_candidates)
