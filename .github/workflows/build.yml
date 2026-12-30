@@ -50,8 +50,10 @@ jobs:
           echo "sdk=$SDK"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platform-tools" "platforms;android-34" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" > /dev/null 2>&1 || true
-          # No NDK or CMake setup: the app no longer builds MNN.
+            "platform-tools" "platforms;android-34" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null 2>&1 || true
+          # AGP still needs this NDK metadata for the existing plugin/AAR native libraries.
+          # No MNN headers, runtime DSOs, application-owned CMake target or vendor clone is prepared.
+          ls "$SDK/ndk" 2>/dev/null || echo "no ndk preinstalled"
 
       - name: Test source
         run: flutter test --no-pub --concurrency=2
