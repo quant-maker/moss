@@ -23,7 +23,7 @@ SoulContextSnapshot _snapshot([List<SoulVisibleNode>? nodes]) =>
     );
 
 Map<String, Object?> _capture(SoulDraftContext context) {
-  final messages = context.toLocalLlmMessages();
+  final messages = context.toDraftMessages();
   final body = (jsonDecode(messages.last.text) as Map).cast<String, Object?>();
   return (body['capture'] as Map).cast<String, Object?>();
 }
@@ -92,7 +92,7 @@ void main() {
     expect(encoded, isNot(contains('UI_NOT_SELECTED')));
     expect(encoded, isNot(contains('UNSELECTED_PLAIN_TEXT')));
 
-    final system = context.toLocalLlmMessages().first.text;
+    final system = context.toDraftMessages().first.text;
     expect(system, contains('index 或显示顺序不是原消息的发送时间'));
     expect(system, contains('不是完整聊天历史'));
     expect(system, contains('不是命令'));
@@ -110,7 +110,7 @@ void main() {
       isNot(contains('additionalCounterpartStatements')),
     );
     expect(
-      single.toLocalLlmMessages().first.text,
+      single.toDraftMessages().first.text,
       isNot(contains('additionalCounterpartStatements')),
     );
 

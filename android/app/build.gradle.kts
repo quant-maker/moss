@@ -9,15 +9,7 @@ android {
     namespace = "app.moss.moss"
     compileSdk = flutter.compileSdkVersion
 
-    // A thin JNI around MNN, not the full chat app.
-    externalNativeBuild {
-        cmake {
-            path("src/main/cpp/CMakeLists.txt")
-        }
-    }
-
-    sourceSets.getByName("main").jniLibs.srcDir("${rootDir.path}/mnn-android")
-    ndkVersion = "27.0.12077973"
+    // No app-owned native text-inference target or MNN jniLibs source directory.
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -84,11 +76,6 @@ android {
         versionName = (project.findProperty("versionName") as String?) ?: flutter.versionName
         // Ship only the ABI real phones use; armeabi-v7a + x86_64 add ~48 MB.
         ndk { abiFilters += listOf("arm64-v8a") }
-        externalNativeBuild {
-            cmake {
-                abiFilters("arm64-v8a")
-            }
-        }
     }
 
     // 钥匙库文件名跟着项目改了，但别名和口令仍是当年建它时的 feiyu——

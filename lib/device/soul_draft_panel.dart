@@ -5,26 +5,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ui/tokens.dart';
-import 'local_llm_models.dart';
+import 'reply_engine_preference.dart';
 import 'soul_context_models.dart';
-import 'soul_draft_composer.dart';
 import 'soul_draft_context.dart';
 
 typedef SoulLocalDraftGenerator =
     Future<String> Function(SoulDraftContext context, String instruction);
 
-typedef SoulLocalModelPreparation =
-    Future<LocalLlmInspection> Function({LocalLlmProgressCallback? onProgress});
-
 Future<String> defaultSoulLocalDraftGenerator(
   SoulDraftContext context,
   String instruction,
-) => composeLocalSoulDraft(context, instruction: instruction);
+) async {
+  throw StateError(kMnnRemovedMessage);
+}
 
 /// Owner-driven drafting from one explicitly selected visible fragment.
 ///
-/// The panel has no send action, accessibility gesture, contact lookup or online
-/// fallback. Model preparation is also only started by its explicit button.
+/// The panel has no send action, accessibility gesture, contact lookup or silent
+/// provider fallback. Generation comes only from the parent's explicit API callback.
 class SoulDraftPanel extends StatefulWidget {
   const SoulDraftPanel({
     super.key,
@@ -33,7 +31,6 @@ class SoulDraftPanel extends StatefulWidget {
     this.clearRevision = 0,
     this.interactionEnabled = true,
     this.generate = defaultSoulLocalDraftGenerator,
-    this.prepareLocal = LocalLlmModels.ensure,
   });
 
   final SoulContextSnapshot? snapshot;
@@ -48,7 +45,6 @@ class SoulDraftPanel extends StatefulWidget {
   final bool interactionEnabled;
 
   final SoulLocalDraftGenerator generate;
-  final SoulLocalModelPreparation prepareLocal;
 
   @override
   State<SoulDraftPanel> createState() => _SoulDraftPanelState();
@@ -68,9 +64,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
   String _error = '';
   String _notice = '';
 
-  bool _localBusy = false;
-  LocalLlmInspection? _localInspection;
-  LocalLlmPreparationProgress? _localProgress;
+  // No model preparation/download/native engine is owned by this panel.
 
   @override
   void didUpdateWidget(covariant SoulDraftPanel oldWidget) {
@@ -146,7 +140,6 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
 
   bool get _canGenerate =>
       widget.interactionEnabled &&
-      !_localBusy &&
       !_generating &&
       _sourceUsable &&
       _counterpartIndex != null &&
@@ -454,7 +447,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
       if (!mounted || serial != _generationSerial || identity != _identity) {
         return;
       }
-      if (generated.isEmpty) throw StateError('本机模型没有返回可用草稿。');
+      if (generated.isEmpty) throw StateError('当前 API 没有返回可用草稿。');
       setState(() {
         _draft.text = generated;
         _useCurrentDraft = false;
@@ -475,35 +468,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
     }
   }
 
-  Future<void> _prepareModel() async {
-    if (_localBusy || _generating || !widget.interactionEnabled) return;
-    setState(() {
-      _localBusy = true;
-      _localProgress = null;
-      _error = '';
-    });
-    try {
-      final LocalLlmInspection inspection = await widget.prepareLocal(
-        onProgress: _modelPreparationProgress,
-      );
-      if (!mounted) return;
-      setState(() => _localInspection = inspection);
-    } catch (error) {
-      if (mounted) setState(() => _error = '$error');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _localBusy = false;
-          _localProgress = null;
-        });
-      }
-    }
-  }
-
-  void _modelPreparationProgress(LocalLlmPreparationProgress progress) {
-    if (mounted) setState(() => _localProgress = progress);
-  }
-
+  // Preparation/download/native status APIs were intentionally removed.
   Future<void> _copyDraft() async {
     if (_draft.text.trim().isEmpty) return;
     try {
@@ -519,16 +484,9 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
     }
   }
 
-  String get _modelStatus {
-    final LocalLlmInspection? inspection = _localInspection;
-    if (_localBusy) return '正在按主人这次点击检查或补齐本机 Qwen 文字模型…';
-    if (inspection == null) return '尚未检查本机模型；不会在打开面板时自动下载。';
-    if (!inspection.supported) return inspection.supportReason;
-    if (!inspection.ready) {
-      return '${inspection.model.displayName} 尚未齐备；不会改用在线模型。';
-    }
-    return '${inspection.model.displayName} 文件已齐备；这不代表真实 native 生成已经验证。';
-  }
+  static const String _modelStatus =
+      '当前没有 MNN 下载或本机推理。只有你选择片段并点起草后，'
+      '才会使用父页面明确提供的在线或轻语 API；旧离线选择不会被动放行。';
 
   Widget _selectionPreview({
     required int? index,
@@ -573,7 +531,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text('可见片段 → 本机 Qwen → 可编辑草稿', style: AppType.subtitle),
+          Text('可见片段 → 已选 API → 可编辑草稿', style: AppType.subtitle),
           const SizedBox(height: AppSpacing.xs),
           Text(
             widget.snapshot == null
@@ -691,16 +649,9 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
               FilledButton(
                 key: const ValueKey<String>('soul-generate'),
                 onPressed: _canGenerate ? _generate : null,
-                child: Text(_generating ? '本机起草中…' : '起草'),
+                child: Text(_generating ? '起草中…' : '起草'),
               ),
-              OutlinedButton(
-                key: const ValueKey<String>('soul-model-prepare'),
-                onPressed:
-                    _localBusy || _generating || !widget.interactionEnabled
-                    ? null
-                    : _prepareModel,
-                child: const Text('检查/下载本机模型'),
-              ),
+              // MNN 下载/准备入口已移除；不再伪装成可点击的本地运行时。
             ],
           ),
           const SizedBox(height: AppSpacing.s),
@@ -709,14 +660,7 @@ class _SoulDraftPanelState extends State<SoulDraftPanel> {
             key: const ValueKey<String>('soul-model-status'),
             style: AppType.caption.copyWith(color: AppPalette.text2),
           ),
-          if (_localProgress != null && _localBusy) ...<Widget>[
-            const SizedBox(height: AppSpacing.s),
-            LinearProgressIndicator(
-              value: _localProgress!.fraction <= 0
-                  ? null
-                  : _localProgress!.fraction,
-            ),
-          ],
+          // No local preparation progress exists after MNN removal.
           const SizedBox(height: AppSpacing.s),
           TextField(
             key: const ValueKey<String>('soul-draft-editor'),

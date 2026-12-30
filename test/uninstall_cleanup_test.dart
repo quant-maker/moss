@@ -352,8 +352,9 @@ void main() {
     var deletes = 0;
     final modelProcess = process(
       typeReader: (path) async {
-        if (path == allowed.absolute.path && linked)
+        if (path == allowed.absolute.path && linked) {
           return FileSystemEntityType.link;
+        }
         return _realType(path);
       },
       directoryDeleter: (directory) async => deletes++,
@@ -588,7 +589,7 @@ void main() {
     await tester.pump();
     expect(fake.inspectCalls, 1);
     expect(fake.cleanupCalls, 0);
-    expect(find.text('Qwen3 0.6B 本机文字模型'), findsOneWidget);
+    expect(find.text('旧版 MNN 文字模型残留（仅清理）'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('model-cleanup-delete')));
     await tester.pump();
     expect(find.text('确认清理这些模型？'), findsOneWidget);
@@ -732,8 +733,9 @@ class _FakeCleanupProcess implements cu.UninstallCleanupProcess {
   }) async {
     cleanupCalls++;
     lastConfirmed = confirmedDirectories;
-    if (!confirmOwnedModels || !confirmDirectoriesExact)
+    if (!confirmOwnedModels || !confirmDirectoriesExact) {
       throw StateError('not confirmed');
+    }
     cleaned = true;
     return cu.ModelCleanupReport(
       supported: true,

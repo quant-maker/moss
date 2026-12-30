@@ -66,6 +66,13 @@ const kProviders = <ProviderPreset>[
     note: '需要海外网络',
   ),
   ProviderPreset(
+    id: 'qingyu',
+    name: '轻语 · 本机 LLM API',
+    baseUrl: 'http://127.0.0.1:18080/v1',
+    models: ['qwen3-4b-2507'],
+    note: '先在轻语 0.3.0 主动启动「本地 API（给 Moss）」，再填入它复制的实际 Key 和当前模型；示例模型名不代表服务一定在运行',
+  ),
+  ProviderPreset(
     id: 'custom',
     name: '自定义',
     baseUrl: '',

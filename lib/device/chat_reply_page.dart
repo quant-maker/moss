@@ -6,15 +6,10 @@ import 'package:flutter/services.dart';
 
 import '../ui/tokens.dart';
 import 'chat_reply.dart';
-import 'local_llm.dart';
-import 'local_llm_models.dart';
-import 'local_model_panel.dart';
 import 'reply_engine_preference.dart';
 import 'soul_context_page.dart';
+import 'soul_draft_panel.dart';
 
-typedef LocalModelPreparation =
-    Future<LocalLlmInspection> Function({LocalLlmProgressCallback? onProgress});
-typedef LocalLibraryStatus = Future<String> Function();
 typedef ReplyEngineChanged = Future<void> Function(ReplyEngineKind kind);
 
 /// 只留下可直接发送的正文，不留下「以下是回复」等元话。
@@ -41,16 +36,14 @@ class ChatReplyPage extends StatefulWidget {
     required this.gateway,
     required this.onDraft,
     this.initialEngine = ReplyEngineKind.online,
-    this.prepareLocal = LocalLlmModels.ensure,
-    this.libraryStatus = LocalLlmEngine.status,
+    this.onSoulDraft,
     this.onEngineChanged = ReplyEnginePreference.write,
   });
 
   final ChatReplyGateway gateway;
   final ChatDraftGenerator onDraft;
   final ReplyEngineKind initialEngine;
-  final LocalModelPreparation prepareLocal;
-  final LocalLibraryStatus libraryStatus;
+  final SoulLocalDraftGenerator? onSoulDraft;
   final ReplyEngineChanged onEngineChanged;
 
   @override
@@ -71,17 +64,14 @@ class _ChatReplyPageState extends State<ChatReplyPage>
   String _error = '';
   String _notice = '';
   late ReplyEngineKind _engine;
-  LocalLlmInspection? _localInspection;
-  LocalLlmPreparationProgress? _localProgress;
-  String _localLibrary = '';
-  bool _localBusy = false;
+  // MNN no longer contributes model, preparation or native-library state.
   Timer? _timer;
   int _draftGenerationSerial = 0;
   @override
   void initState() {
     super.initState();
     _engine = widget.initialEngine;
-    if (_engine == ReplyEngineKind.localMnn) unawaited(_prepareLocal());
+    // legacyMnnRemoved is inert: opening this page triggers no prepare or HTTP.
     WidgetsBinding.instance.addObserver(this);
     _draft.addListener(_draftContentChanged);
     unawaited(_load());
@@ -156,59 +146,28 @@ class _ChatReplyPageState extends State<ChatReplyPage>
   }
 
   Future<void> _chooseEngine(ReplyEngineKind? kind) async {
-    if (kind == null ||
+    if (kind != ReplyEngineKind.online ||
         kind == _engine ||
-        _localBusy ||
         _drafting ||
         _sending) {
       return;
     }
-    setState(() {
-      _engine = kind;
-      _localProgress = null;
-      _error = '';
-      if (kind == ReplyEngineKind.localMnn) {
-        _localInspection = null;
-        _localLibrary = '';
+    try {
+      // Only this explicit button converts local_mnn -> online.
+      await widget.onEngineChanged(ReplyEngineKind.online);
+      if (mounted) {
+        setState(() {
+          _engine = ReplyEngineKind.online;
+          _error = '';
+          _notice = '已明确恢复使用当前在线配置；通知仍要点起草后才会进入请求。';
+        });
       }
-    });
-    if (kind == ReplyEngineKind.localMnn) unawaited(_prepareLocal());
-    try {
-      await widget.onEngineChanged(kind);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
   }
 
-  Future<void> _prepareLocal() async {
-    if (_localBusy || _drafting || _sending) return;
-    setState(() {
-      _localBusy = true;
-      _localProgress = null;
-      _error = '';
-    });
-    try {
-      // 文件准备与 native 库检测并行，不能用“某件下载完了”代替两种都齐备。
-      final List<Object> results = await Future.wait<Object>([
-        widget.prepareLocal(onProgress: _localPreparationProgress),
-        widget.libraryStatus(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _localInspection = results[0] as LocalLlmInspection;
-        _localLibrary = results[1] as String;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _error = '$e');
-    } finally {
-      _localBusy = false;
-      if (mounted) setState(() {});
-    }
-  }
-
-  void _localPreparationProgress(LocalLlmPreparationProgress progress) {
-    if (mounted) setState(() => _localProgress = progress);
-  }
+  // No downloader/native preparation branch exists after MNN removal.
 
   void _compositionStarted() {
     final ChatReplyMessage? selected = _selected;
@@ -241,7 +200,11 @@ class _ChatReplyPageState extends State<ChatReplyPage>
 
   Future<void> _draftReply() async {
     final ChatReplyMessage? target = _selected;
-    if (target == null || _localBusy || _drafting || _sending) return;
+    if (target == null || _drafting || _sending) return;
+    if (_engine != ReplyEngineKind.online) {
+      setState(() => _error = kMnnRemovedMessage);
+      return;
+    }
     final int revision = ++_draftGenerationSerial;
     final String instruction = _instruction.text.trim();
     setState(() {
@@ -478,36 +441,27 @@ class _ChatReplyPageState extends State<ChatReplyPage>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text('回复：${message.label}', style: AppType.body),
-            if (!kIsWeb) ...[
+            if (_engine == ReplyEngineKind.legacyMnnRemoved) ...[
               const SizedBox(height: AppSpacing.s),
-              DropdownButton<ReplyEngineKind>(
-                key: const ValueKey<String>('reply-engine'),
-                value: _engine,
-                isExpanded: true,
-                onChanged: _localBusy || _drafting || _sending
-                    ? null
-                    : _chooseEngine,
-                items: const <DropdownMenuItem<ReplyEngineKind>>[
-                  DropdownMenuItem<ReplyEngineKind>(
-                    key: ValueKey<String>('reply-engine-online'),
-                    value: ReplyEngineKind.online,
-                    child: Text('当前在线模型'),
-                  ),
-                  DropdownMenuItem<ReplyEngineKind>(
-                    key: ValueKey<String>('reply-engine-local'),
-                    value: ReplyEngineKind.localMnn,
-                    child: Text('MNN 本机起草（按需要下载）'),
-                  ),
-                ],
+              Text(
+                kMnnRemovedMessage,
+                key: const ValueKey('reply-mnn-removed'),
               ),
-              if (_engine == ReplyEngineKind.localMnn)
-                LocalModelPanel(
-                  inspection: _localInspection,
-                  libraryStatus: _localLibrary,
-                  downloading: _localBusy,
-                  onDownload: _drafting || _sending ? null : _prepareLocal,
-                  progress: _localProgress,
-                ),
+              const SizedBox(height: AppSpacing.s),
+              FilledButton.icon(
+                key: const ValueKey('reply-use-online-after-mnn'),
+                onPressed: _drafting || _sending
+                    ? null
+                    : () => _chooseEngine(ReplyEngineKind.online),
+                icon: const Icon(Icons.cloud_done_outlined, size: 18),
+                label: const Text('明确改用当前在线配置'),
+              ),
+            ] else if (!kIsWeb) ...[
+              const SizedBox(height: AppSpacing.s),
+              const Text(
+                '使用当前在线或轻语 API；只有你点击起草后，所选通知才会进入该请求。',
+                key: ValueKey('reply-engine-online'),
+              ),
             ],
             const SizedBox(height: AppSpacing.s),
             SelectableText(
@@ -529,9 +483,7 @@ class _ChatReplyPageState extends State<ChatReplyPage>
               alignment: Alignment.centerRight,
               child: OutlinedButton.icon(
                 key: const ValueKey<String>('reply-draft'),
-                onPressed: _localBusy || _drafting || _sending
-                    ? null
-                    : _draftReply,
+                onPressed: _drafting || _sending ? null : _draftReply,
                 icon: _drafting
                     ? const SizedBox(
                         width: 14,
@@ -613,7 +565,8 @@ class _ChatReplyPageState extends State<ChatReplyPage>
               onPressed: () => unawaited(
                 Navigator.of(context).push<void>(
                   MaterialPageRoute<void>(
-                    builder: (_) => const SoulContextPage(),
+                    builder: (_) =>
+                        SoulContextPage(onSoulDraft: widget.onSoulDraft),
                   ),
                 ),
               ),

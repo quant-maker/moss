@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moss/device/local_llm_models.dart';
+import 'package:moss/device/reply_engine_preference.dart';
 import 'package:moss/device/soul_context_models.dart';
 import 'package:moss/device/soul_draft_context.dart';
 import 'package:moss/device/soul_draft_panel.dart';
 
-// Every fixture is synthetic. No test reads SOUL, invokes MNN or uses a network.
+// Every fixture is synthetic. No test reads SOUL, invokes native inference or uses a network.
 SoulContextSnapshot panelSnapshot({
   int capturedAt = 1700000000000,
   String? expectedSession = '合成会话',
@@ -29,17 +29,7 @@ SoulContextSnapshot panelSnapshot({
       ],
 );
 
-LocalLlmInspection panelInspection({bool ready = true}) => LocalLlmInspection(
-  model: qwen3_06BMnn,
-  supported: true,
-  supportReason: '',
-  modelDir: ready ? '/synthetic/qwen' : null,
-  configPath: ready ? '/synthetic/qwen/config.json' : null,
-  files: const <LocalLlmFileInspection>[],
-  ready: ready,
-  problems: ready ? const <String>[] : const <String>['合成模型未就绪'],
-  warnings: const <String>[],
-);
+// No model fixture exists: panel now receives only an explicit API callback.
 
 Future<void> pumpPanel(
   WidgetTester tester, {
@@ -47,7 +37,6 @@ Future<void> pumpPanel(
   bool archived = false,
   int clearRevision = 0,
   SoulLocalDraftGenerator? generate,
-  SoulLocalModelPreparation? prepareLocal,
 }) => tester.pumpWidget(
   MaterialApp(
     home: Scaffold(
@@ -60,10 +49,6 @@ Future<void> pumpPanel(
               generate ??
               (SoulDraftContext context, String instruction) async =>
                   '不应被默认调用的合成正文',
-          prepareLocal:
-              prepareLocal ??
-              ({LocalLlmProgressCallback? onProgress}) async =>
-                  panelInspection(),
         ),
       ),
     ),
@@ -113,18 +98,13 @@ Future<void> tapGenerate(WidgetTester tester) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('未由主人选择 counterpart 时按钮阻断且模型准备不会自动触发', (tester) async {
+  testWidgets('未由主人选择 counterpart 时按钮阻断且没有任何模型准备入口', (tester) async {
     var generated = 0;
-    var prepared = 0;
     await pumpPanel(
       tester,
       generate: (context, instruction) async {
         generated++;
         return '不能生成';
-      },
-      prepareLocal: ({LocalLlmProgressCallback? onProgress}) async {
-        prepared++;
-        return panelInspection();
       },
     );
     await tester.pumpAndSettle();
@@ -144,7 +124,11 @@ void main() {
     );
     await tester.pump();
     expect(generated, 0);
-    expect(prepared, 0);
+    expect(
+      find.byKey(const ValueKey<String>('soul-model-prepare')),
+      findsNothing,
+    );
+    expect(find.textContaining('MNN 下载或本机推理'), findsOneWidget);
     expect(textFieldValue(tester, 'soul-draft-editor'), isEmpty);
   });
 
@@ -293,38 +277,22 @@ void main() {
     expect(find.byKey(const ValueKey<String>('soul-send')), findsNothing);
   });
 
-  testWidgets('模型未就绪显示真实失败且显式准备按钮只调用一次', (tester) async {
-    var prepared = 0;
-    await pumpPanel(
-      tester,
-      prepareLocal: ({LocalLlmProgressCallback? onProgress}) async {
-        prepared++;
-        return panelInspection(ready: false);
-      },
-      generate: (context, instruction) async {
-        throw StateError('本机模型还没准备好：合成缺权重。不会改用在线模型。');
-      },
-    );
-    expect(prepared, 0);
-    await tester.ensureVisible(
+  testWidgets('已移除运行时没有下载按钮，默认起草明确拒绝而不静默联网', (tester) async {
+    await pumpPanel(tester, generate: defaultSoulLocalDraftGenerator);
+    expect(
       find.byKey(const ValueKey<String>('soul-model-prepare')),
+      findsNothing,
     );
-    await tester.tap(find.byKey(const ValueKey<String>('soul-model-prepare')));
-    await tester.pumpAndSettle();
-    expect(prepared, 1);
-    expect(find.textContaining('尚未齐备'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 2));
-    expect(prepared, 1);
+    expect(find.textContaining('MNN 下载或本机推理'), findsOneWidget);
 
     await chooseStatement(tester, counterpart: true, index: 0);
     await tapGenerate(tester);
     await tester.pumpAndSettle();
-    expect(find.textContaining('本机模型还没准备好'), findsOneWidget);
     expect(
       tester
           .widget<Text>(find.byKey(const ValueKey<String>('soul-draft-error')))
           .data,
-      contains('不会改用在线模型'),
+      allOf(contains('MNN'), contains(kMnnRemovedMessage)),
     );
     expect(textFieldValue(tester, 'soul-draft-editor'), isEmpty);
     expect(find.textContaining('起草结果已填入'), findsNothing);
@@ -356,7 +324,7 @@ void main() {
       find.byKey(const ValueKey<String>('soul-replace-draft-confirm')),
     );
     await tester.pump();
-    expect(find.text('本机起草中…'), findsOneWidget);
+    expect(find.text('起草中…'), findsOneWidget);
 
     await pumpPanel(
       tester,
@@ -447,7 +415,7 @@ void main() {
     await chooseStatement(tester, counterpart: true, index: 0);
     await enterInstruction(tester, '这段要求也要随明确清段清掉');
     await tapGenerate(tester);
-    expect(find.text('本机起草中…'), findsOneWidget);
+    expect(find.text('起草中…'), findsOneWidget);
 
     await pumpPanel(
       tester,

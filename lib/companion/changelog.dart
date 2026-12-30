@@ -8,11 +8,20 @@
 library;
 
 /// 当前版本。发版时和 pubspec / tag 一起改。
-const String kMossVersion = '0.81.3';
+const String kMossVersion = '0.82.0';
 
 /// 最近几版真正发生在他身上的事（只写对话里说得出口的）。
 const List<({String version, String note})> kChangeNotes =
     <({String version, String note})>[
+      (
+        version: '0.82.0',
+        note:
+            '我决定彻底移除 App 内的 MNN 文字推理：JNI、运行时库、模型下载与本机选择都不再保留，并不是改接 llama 或另一套 ONNX 文字生成。'
+            '现在可以在「模型与密钥」里主动选「轻语 · 本机 LLM API」；需要你在轻语 0.3.0 里亲手启动本地 API，再把它复制的实际 Key 和当前模型填进来，Moss 不会替你启动或声称已经连通。'
+            '旧版本机文字选择会和联网授权分开：由你明确点恢复在线配置来解除阻断后，才可用原在线配置或你主动选择的轻语；解除前不会把对话、通知或 SOUL 片段自动送给任何服务。'
+            '清理功能仍能只在你逐类选择并核对路径后删除旧 llm_qwen_06 残留，不进相册、聊天、Key、作品或私有历史；本机 ASR、Kokoro 和超分照旧。'
+            '轻语默认只请求本机回环地址，明文 HTTP 不提供通到局域网或公网的口子；原 HTTPS 配置保持不变，其他非回环明文自定义地址则会被新系统网络策略拒绝。',
+      ),
       (
         version: '0.81.3',
         note:

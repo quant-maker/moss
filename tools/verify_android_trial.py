@@ -26,11 +26,13 @@ PLUGINS = (
     "io/flutter/plugins/videoplayer/VideoPlayerPlugin",
     "io/flutter/plugins/webviewflutter/WebViewFlutterPlugin",
 )
-MNN = (
-    "libMNN.so", "libMNNAudio.so", "libc++_shared.so", "libMNN_CL.so",
-    "libmnncore.so", "libMNNOpenCV.so", "libMNN_Vulkan.so", "libllm.so",
-    "libMNN_Express.so",
-)
+MNN_DEDICATED = {
+    "libMNN.so", "libMNNAudio.so", "libMNN_CL.so", "libmnncore.so",
+    "libMNNOpenCV.so", "libMNN_Vulkan.so", "libllm.so", "libMNN_Express.so",
+}
+# libc++_shared.so is deliberately not a negative signal: sherpa/onnxruntime
+# and other third-party native dependencies can legitimately package it.
+MNN_DEPENDENCY_STRINGS = (b"libMNN.so", b"libmoss_llm_jni.so", b"libllm.so")
 
 
 def execute(args):
@@ -247,6 +249,36 @@ def resource_debug_excerpt(resources_dump):
     return ("\n".join(selected) if selected else resources_dump[:12000])[:16000]
 
 
+def verify_loopback_network_policy(manifest_tree, network_tree):
+    """AAPT-level proof that cleartext is limited to the exact loopback domains."""
+    applications = xmltree_elements(xmltree_rows(manifest_tree), "application")
+    if len(applications) != 1:
+        raise AssertionError("Expected one application for Qingyu cleartext policy")
+    app = applications[0]
+    if aapt_boolean_attribute(app, "usesCleartextTraffic") is not False:
+        raise AssertionError("Global usesCleartextTraffic must be false")
+    if aapt_string_attribute(app, "networkSecurityConfig") != "network_security_config":
+        raise AssertionError("Missing scoped network_security_config binding")
+    rows = xmltree_rows(network_tree)
+    base = xmltree_elements(rows, "base-config")
+    if len(base) != 1 or aapt_boolean_attribute(base[0], "cleartextTrafficPermitted") is not False:
+        raise AssertionError("Network base-config must reject cleartext")
+    domains = set()
+    for section in xmltree_elements(rows, "domain-config"):
+        if aapt_boolean_attribute(section, "cleartextTrafficPermitted") is not True:
+            continue
+        for domain in xmltree_elements(section, "domain"):
+            if aapt_boolean_attribute(domain, "includeSubdomains") is not False:
+                raise AssertionError("Qingyu cleartext must not enable subdomains")
+            domain_name = (aapt_string_attribute(domain, "value")
+                           or aapt_string_attribute(domain, "text"))
+            if not domain_name:
+                raise AssertionError("Cannot read cleartext domain name from AAPT domain element")
+            domains.add(domain_name)
+    if domains != {"127.0.0.1", "localhost"}:
+        raise AssertionError("Only exact Qingyu loopback domains may allow cleartext: %r" % domains)
+
+
 def resolve_video_paths_entry(manifest_resource, resources_dump, resource_table_bytes,
                               archive_names, path_candidates):
     """Bind provider metadata to exactly one physical XML, or block the audit.
@@ -413,21 +445,22 @@ def main():
             abis = sorted({n.split("/")[1] for n in libs})
             if abis != ["arm64-v8a"]:
                 raise AssertionError("Unexpected ABIs: %r" % abis)
-            packaged = [n for n in libs if n.startswith("lib/arm64-v8a/libMNN")
-                        or n.startswith("lib/arm64-v8a/libmnncore")
-                        or n.startswith("lib/arm64-v8a/libllm")
-                        or n.startswith("lib/arm64-v8a/libc++_shared")]
-            for name in MNN:
-                entry = "lib/arm64-v8a/" + name
-                if entry not in names:
-                    raise AssertionError("Missing MNN library: " + name)
-                raw = archive.read(entry)
-                if raw[:8] != b"\x7fELF\x02\x01\x01\x00" or struct.unpack_from("<H", raw, 18)[0] != 183:
-                    raise AssertionError("Not little-endian 64-bit AArch64 ELF: " + name)
-                if archive.getinfo(entry).compress_type != zipfile.ZIP_DEFLATED:
-                    raise AssertionError("JNI library must be deflated: " + name)
-            if "lib/arm64-v8a/libmoss_llm_jni.so" not in names:
-                raise AssertionError("Missing MNN JNI bridge")
+            mnn_packaged = sorted(
+                n for n in libs
+                if n.rsplit("/", 1)[-1] in MNN_DEDICATED
+                or n.endswith("/libmoss_llm_jni.so")
+            )
+            if mnn_packaged:
+                raise AssertionError("MNN runtime/JNI must be absent from the APK: %r" % mnn_packaged)
+            # A package with no files is not enough: reject MNN dynamic deps
+            # accidentally retained by any remaining native deliverable.
+            for entry in libs:
+                native = archive.read(entry)
+                for dependency in MNN_DEPENDENCY_STRINGS:
+                    if dependency in native:
+                        raise AssertionError("MNN dynamic dependency retained by %s: %r" % (entry, dependency))
+            result["mnn_libraries_absent"] = True
+            result["mnn_dynamic_dependencies_absent"] = True
             if "lib/arm64-v8a/libapp.so" not in names:
                 raise AssertionError("Missing Flutter application library")
             dex = b"".join(archive.read(n) for n in names if re.fullmatch(r"classes\d*\.dex", n))
@@ -437,7 +470,11 @@ def main():
                 if not found:
                     raise AssertionError("Missing plugin: " + name)
                 result["plugin_classes"][name] = True
-            for name in ("PluginBootstrap", "LocalMnnBridge", "SoulContextBridge", "VideoDownloadBridge"):
+            mnn_bridge = b"Lapp/moss/moss/LocalMnnBridge;"
+            if mnn_bridge in dex:
+                raise AssertionError("LocalMnnBridge must be absent from compiled dex")
+            result["local_mnn_bridge_dex_absent"] = True
+            for name in ("PluginBootstrap", "SoulContextBridge", "VideoDownloadBridge"):
                 needle = ("Lapp/moss/moss/" + name + ";").encode("ascii")
                 if needle not in dex:
                     raise AssertionError("Missing native bridge: " + name)
@@ -446,39 +483,28 @@ def main():
                     raise AssertionError("Missing compiled video channel/method string: " + value)
             # These are package-structure facts, not evidence that a public site yielded a video.
             result["video_download_bridge_present"] = True
-            native = archive.read("lib/arm64-v8a/libmoss_llm_jni.so")
-            for symbol in ("Java_app_moss_moss_LocalMnnBridge_generate",
-                           "Java_app_moss_moss_LocalMnnBridge_libraryStatus"):
-                if symbol.encode("ascii") not in native:
-                    raise AssertionError("Missing JNI export: " + symbol)
             app = archive.read("lib/arm64-v8a/libapp.so")
-            for value in (expected_name, "本机主聊天", "准备本机模型", "下载视频",
+            for value in (expected_name, "轻语", "测试轻语连接", "下载视频",
                           "用当前草稿继续修改", "只使用当前可见文字片段，不是完整 SOUL 历史。"):
                 if value.encode("utf-16-le") not in app:
                     raise AssertionError("Missing current version/UI text: " + value)
-            license_entry = "assets/flutter_assets/assets/vendor/mnn/LICENSE.txt"
-            if license_entry not in names:
-                raise AssertionError("Missing packaged MNN license")
-            source_license = Path(__file__).resolve().parent.parent.joinpath(
-                "assets", "vendor", "mnn", "LICENSE.txt").read_bytes()
-            if archive.read(license_entry) != source_license:
-                raise AssertionError("Packaged MNN license differs from the prepared original")
-            result["mnn_license_sha256"] = hashlib.sha256(source_license).hexdigest()
-            result["mnn_license_exact_bytes_verified"] = True
+            mnn_assets = [n for n in names if n.startswith("assets/flutter_assets/assets/vendor/mnn/")]
+            if mnn_assets:
+                raise AssertionError("MNN vendor assets must be absent: %r" % mnn_assets)
+            result["mnn_vendor_assets_absent"] = True
             weights = [n for n in names if n.lower().endswith((".gguf", ".mnn.weight"))]
             if weights:
                 raise AssertionError("Bundled chat weights were not expected: %r" % weights)
             result["abis"] = abis
-            result["mnn_libraries"] = [
-                {"name": n, "bytes": archive.getinfo("lib/arm64-v8a/" + n).file_size,
-                 "sha256": hashlib.sha256(archive.read("lib/arm64-v8a/" + n)).hexdigest(),
-                 "compression": "deflated"}
-                for n in MNN
-            ]
             result["native_bridges_present"] = True
             result["current_ui_strings_present"] = True
-            result["mnn_license_present"] = True
             result["bundled_chat_weights"] = weights
+            network_candidates = [
+                name for name in names
+                if name.endswith(".xml")
+                and binary_xml_has_string(archive.read(name), "127.0.0.1")
+                and binary_xml_has_string(archive.read(name), "localhost")
+            ]
             path_candidates = [
                 name for name in names
                 if name.endswith(".xml")
@@ -491,6 +517,12 @@ def main():
         aapt = str(build_tools.joinpath("aapt"))
         # An ACTION_SEND receiver is only a pending-input entry, never proof of an autonomous send.
         manifest_tree = execute([aapt, "dump", "xmltree", str(args.apk), "AndroidManifest.xml"])
+        if len(network_candidates) != 1:
+            raise AssertionError("Expected exactly one packaged loopback network XML: %r" % network_candidates)
+        network_tree = execute([aapt, "dump", "xmltree", str(args.apk), network_candidates[0]])
+        verify_loopback_network_policy(manifest_tree, network_tree)
+        result["qingyu_loopback_cleartext_only"] = True
+        print("QINGYU_LOOPBACK_NETWORK_POLICY:\n" + network_tree, flush=True)
         manifest_resource = verify_video_manifest(manifest_tree)
         result["video_share_file_provider_metadata_resource"] = manifest_resource
         result["video_share_file_provider_present"] = True

@@ -4,7 +4,7 @@ import 'package:moss/device/soul_context_models.dart';
 import 'package:moss/device/soul_draft_context.dart';
 import 'package:moss/device/soul_draft_panel.dart';
 
-// Synthetic widgets, snapshots and generator callbacks only. No SOUL or MNN.
+// Synthetic widgets, snapshots and generator callbacks only. No SOUL or native inference.
 SoulContextSnapshot _snapshot({
   int capturedAt = 1700000000000,
   String expectedSession = 'synthetic-session',

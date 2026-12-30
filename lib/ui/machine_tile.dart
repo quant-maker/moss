@@ -49,10 +49,11 @@ class _MachineTileState extends State<MachineTile> {
       final List<ProbeItem> items = <ProbeItem>[...await probeChannels()];
 
       // native 库：语音、超分、本机模型全靠它们。
-      for (final ({String label, String lib}) l in const <({String label, String lib})>[
-        (label: '语音库（sherpa）', lib: 'libsherpa-onnx-c-api.so'),
-        (label: 'onnx 运行时', lib: 'libonnxruntime.so'),
-      ]) {
+      for (final ({String label, String lib}) l
+          in const <({String label, String lib})>[
+            (label: '语音库（sherpa）', lib: 'libsherpa-onnx-c-api.so'),
+            (label: 'onnx 运行时', lib: 'libonnxruntime.so'),
+          ]) {
         final ({bool ok, String detail}) r = await tryOpenLib(l.lib);
         items.add(ProbeItem(l.label, r.ok, r.detail));
       }
@@ -69,37 +70,57 @@ class _MachineTileState extends State<MachineTile> {
 
       final Object? camera = facts['can_take_photo'];
       if (camera != null) {
-        items.add(ProbeItem(
-          '系统相机与拍照入口',
-          camera == true,
-          '${facts['系统相机'] ?? '查不到'}',
-        ));
+        items.add(
+          ProbeItem('系统相机与拍照入口', camera == true, '${facts['系统相机'] ?? '查不到'}'),
+        );
       }
 
       final Object? replyAccess = facts['chat_reply_access'];
       if (replyAccess != null) {
-        items.add(ProbeItem('聊天通知读取', replyAccess == true,
-            '${facts['聊天通知读取'] ?? '还没授权'}'));
+        items.add(
+          ProbeItem(
+            '聊天通知读取',
+            replyAccess == true,
+            '${facts['聊天通知读取'] ?? '还没授权'}',
+          ),
+        );
       }
 
-      final Object? localLlm = facts['mnn_native'];
-      if (localLlm != null) {
-        final String detail = '$localLlm';
-        items.add(ProbeItem('本机文字推理库（MNN）',
-            detail == 'MNN 与 llm 原生库可以加载', detail));
-      }
+      // 0.82 起 App 内没有文字推理 DSO；语音与超分运行时仍单独检测。
 
       items.add(await probeWebView());
       // 原生库检查合格，不等于模型已生成。模型文件及权限各自检查。
       for (final ({String label, String sub, String file, String fix}) m
           in const <({String label, String sub, String file, String fix})>[
-        (label: '离线识别·Dolphin', sub: 'asr_dolphin', file: 'model.int8.onnx', fix: 'asr_dolphin'),
-        (label: '离线识别·SenseVoice', sub: 'asr_sensevoice', file: 'model.int8.onnx', fix: 'asr_sensevoice'),
-        (label: '离线朗读·Kokoro', sub: 'tts_kokoro', file: 'model.onnx', fix: 'tts_kokoro'),
-        (label: '超分模型', sub: 'upscale', file: 'realesr-general-x4v3.onnx', fix: 'upscale'),
-      ]) {
-        final ({bool ok, String detail}) r =
-            await modelFileState(m.sub, m.file);
+            (
+              label: '离线识别·Dolphin',
+              sub: 'asr_dolphin',
+              file: 'model.int8.onnx',
+              fix: 'asr_dolphin',
+            ),
+            (
+              label: '离线识别·SenseVoice',
+              sub: 'asr_sensevoice',
+              file: 'model.int8.onnx',
+              fix: 'asr_sensevoice',
+            ),
+            (
+              label: '离线朗读·Kokoro',
+              sub: 'tts_kokoro',
+              file: 'model.onnx',
+              fix: 'tts_kokoro',
+            ),
+            (
+              label: '超分模型',
+              sub: 'upscale',
+              file: 'realesr-general-x4v3.onnx',
+              fix: 'upscale',
+            ),
+          ]) {
+        final ({bool ok, String detail}) r = await modelFileState(
+          m.sub,
+          m.file,
+        );
         items.add(ProbeItem(m.label, r.ok, r.detail, fix: m.fix));
       }
 
@@ -129,34 +150,37 @@ class _MachineTileState extends State<MachineTile> {
       _progress = 0;
     });
     try {
-      await downloadModel(kind, onProgress: (double p) {
-        if (mounted) setState(() => _progress = p);
-      });
+      await downloadModel(
+        kind,
+        onProgress: (double p) {
+          if (mounted) setState(() => _progress = p);
+        },
+      );
       if (!mounted) return;
       setState(() => _downloading = null);
       await _run();
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('$label 下好了，再体检一次就是 ✓')),
-      );
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('$label 下好了，再体检一次就是 ✓')));
     } catch (e) {
       if (!mounted) return;
       setState(() => _downloading = null);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('$label 没下成：$e')),
-      );
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('$label 没下成：$e')));
     }
   }
 
   String get _report => <String>[
-        '=== 这台机器能干什么 ===',
-        ..._facts,
-        '',
-        ..._items.map((ProbeItem i) => i.line),
-        '',
-        '=== 存在哪 ===',
-        ..._storage,
-      ].join('\n');
+    '=== 这台机器能干什么 ===',
+    ..._facts,
+    '',
+    ..._items.map((ProbeItem i) => i.line),
+    '',
+    '=== 存在哪 ===',
+    ..._storage,
+  ].join('\n');
 
   @override
   Widget build(BuildContext context) {
@@ -201,16 +225,20 @@ class _MachineTileState extends State<MachineTile> {
         ),
         if (_error != null) ...<Widget>[
           const SizedBox(height: 10),
-          Text('体检没跑完：$_error',
-              style: AppType.caption.copyWith(color: AppPalette.danger)),
+          Text(
+            '体检没跑完：$_error',
+            style: AppType.caption.copyWith(color: AppPalette.danger),
+          ),
         ],
         if (_facts.isNotEmpty) ...<Widget>[
           const SizedBox(height: 14),
           for (final String f in _facts)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(f,
-                  style: AppType.caption.copyWith(color: AppPalette.text2)),
+              child: Text(
+                f,
+                style: AppType.caption.copyWith(color: AppPalette.text2),
+              ),
             ),
           if (isLargePage(_factsRaw)) ...<Widget>[
             const SizedBox(height: 6),
@@ -255,8 +283,9 @@ class _MachineTileState extends State<MachineTile> {
                                 const SizedBox(width: 6),
                                 Text(
                                   '${(_progress * 100).round()}%',
-                                  style: AppType.caption
-                                      .copyWith(color: AppPalette.text3),
+                                  style: AppType.caption.copyWith(
+                                    color: AppPalette.text3,
+                                  ),
                                 ),
                               ],
                             ),

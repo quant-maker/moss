@@ -29,7 +29,7 @@ $dart = "$root\flutter\bin\cache\dart-sdk\bin\dart.exe"
 $snap = "$root\flutter\bin\cache\flutter_tools.snapshot"
 
 & $dart $snap analyze --no-pub          # 必须 "No issues found!"
-& $dart $snap test --no-pub --concurrency=2   # 全量；实际通过 810 个用例
+& $dart $snap test --no-pub --concurrency=2   # 全量；通过数与 skip 以当次完整输出为准
 ```
 
 - **`analyze` 必须干净**，warning 也算失败（CI 同样跑它）。
@@ -276,32 +276,35 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - `_plainChat` 只 user 角色单请求；提示词明说他只是写一段话、不是替主人做事的自传，
   不擅自称 Moss/替主人承诺。此处不要拼进情感伴侣里那些私人房间/朋友人设。
 
-### 本机 MNN 通知起草试用（v0.80.4）
+### MNN 已移除；轻语由主人显式接入（v0.82.0）
 
-- 默认仍是原来的在线模型；主人自己在通知页选「MNN 本机起草」才走本地。
-  这个选择仅用 `KvStore` 的 `moss.reply.engine.v1` 保存，不改主聊天、Settings 或迁移指纹。
-  失败不能把所选通知偷偷送给在线模型。
-- `LocalLlmModels` 目前只列 **Qwen3-0.6B-MNN**，纯文字。
-  采用 ModelScope → HF → 可选镜像按需补齐，`.part` 和错误的 JSON 不算就绪。
-  必需权重的官方大小是 413503970 B，文件完整也不表示模型可在当前运行时生成。
-- 链路是 Dart `local_llm` → Kotlin `LocalMnnBridge` → 自有薄 JNI →
-  MNN `Transformer::Llm`；不是 ONNX，不借 sherpa-onnx 的名字，也不假定存在 AAR/Flutter 插件。
-  给原生引擎完整 `config.json` 路径及 role/text 历史；每次生成完销毁实例。
-  只让选中的通知和主人自己的要求进 prompt，不混入其他通知或联系人对话。
-- `tools/prepare_mnn.sh` 拉 MNN 3.6.2 的官方运行库与同 tag 源码 ZIP，
-  SHA `7e3c6fb5225d3ccf22807ee641332669df34650d`，许可证真实文件名是 `LICENSE.txt`。
-  相关生成目录均被忽略；不要提交大模型或整套上游源码。SDK 九份 arm64 DSO 已实测 16KB 对齐。
-- AGP 顶层 `externalNativeBuild.cmake` 和 `defaultConfig.externalNativeBuild.cmake` 不是一类接口：
-  原生层避免任意猜测 arguments 写错 receiver，CMake 自行定位 android/mnn-src 与 android/mnn-android。
-  `defaultConfig.externalNativeBuild.cmake` 的 `abiFilters("arm64-v8a")` 明确本包只做 arm64；
-  不要为了绕过 32 位缺库换用另一套 SDK。
-  `isMinifyEnabled` / `isShrinkResources` 仍关闭，老 `extractNativeLibs` / legacy packaging 规则不变。
-- `LocalMnnBridge.status()` 只来自实际加载 MNN/llm/JNI，**不能证明模型成功生成了任何话**。
-  新增 Dart mock 与 UI 测试覆盖文件诊断、角色与路径、错误不回云、模型准备互斥及编辑后发送；
-  这里没有 Pocket/Gemma 的 MNN 成品，也不能把它们的文字回答当成已接入的多模态。
-  当前 750 项测试通过，不等同于 OPPO 的真实下载、加载、生成、延迟与回复质量已验证。
-  Android C++/Kotlin 已真实编译，APK 静态验包 18/18 arm64 库、16KB 对齐、
-  JNI 导出与动态依赖通过；这些只证明构建和包内结构，不证明 OPPO 真机已经生成。
+- 0.81 及更早版本的 Dart `local_llm` → Kotlin `LocalMnnBridge` → JNI/C++
+  `MNN::Transformer::Llm` 链路已经从当前源码和构建交付中删除，不是改个名字或关掉布尔值。
+  本版 **没有** 改接 llama.cpp 或另一套 ONNX 文字生成；sherpa-onnx、超分 ORT、视频与其它插件各自保留。
+- `Settings.localCompanionMnn` 仅作为旧存档的阻断标记读取；新用户不再看到这个运行时开关。
+  旧 true 必须先在设置里由主人明确点恢复当前在线配置，才能走 HTTP，否则 agent、普通模型调用、
+  通知和 SOUL 都显示已移除说明；不得把“删掉 local 分支”变成静默回退到在线。
+- `ReplyEnginePreference` 的缺省/online 仍是直接在线；旧 `local_mnn` 只解码成
+  `legacyMnnRemoved`。通知页的唯一迁移动作是主人点击明确改用当前在线配置，不能自动替选轻语。
+- 轻语 0.3.0 由主人亲自到「设置 → 本地 API（给 Moss）」启动；它自己的通知由它负责，
+  Moss 不新增系统通知权限，也不启动那个进程。Moss 预设 id 是 `qingyu`，
+  默认 base `http://127.0.0.1:18080/v1`，示例模型 `qwen3-4b-2507` 仅来自已给协议，
+  应以主人复制的当前模型及 `GET /models` 的实际返回为准，不能冒充服务已连通。
+- health 走服务根的 `GET /health`，不是 `/v1/health`；models 走 base + `/models`。
+  主聊天/通知继续使用现有 OpenAI-compatible HTTP：`POST <base>/chat/completions`，
+  Bearer 沿用已选厂商的 Key，stream SSE 与普通 non-stream JSON 都按真实 envelope 解析。
+  测试只能 MockClient，不得用“HTTP 200”推导任何真机模型质量。
+- Provider 的 API Key 仍用 `Settings.endpoints[chat, qingyu]`，绝不写进源码或自动搬别人的 Key。
+  `lib/device/qingyu_api.dart` 只负责 URL/health/models；生成仍在 Moss 原有 HTTP 客户端，不能再造一套引擎管理器。
+- 明文 HTTP 仅允许 127.0.0.1 / localhost；Android `network_security_config.xml`
+  为 base false + 精确 loopback domain true，没有 LAN/通配全网开关。HTTPS 保持可用；
+  旧自定义非回环明文 HTTP 会被此新系统边界拒绝，别宣称它仍能工作。
+- CI 不再准备 MNN 头/九份 DSO/许可证。`tools/verify_android_trial.py` 必须反向拒绝 MNN 专用库、
+  `libmoss_llm_jni.so`、动态依赖、dex `LocalMnnBridge` 和 vendor asset；`libc++_shared.so`
+  可能由其它正常 native 依赖交付，不能误杀。真实新 APK 的结构要通过 GitHub CI 实测，静态源码测试不能代替。
+- 用户仍可在卸载清理中选择既存 `llm_qwen_06` 的精确私有目录并核对后删除，包括嵌套与 `.part`。
+  这只读文件系统、只清理用户点选的目录，**不提供旧模型下载、不启动 MNN、不自动删文件**；
+  ASR/TTS/upscale 的白名单和归属校验同样保留。
 
 ### SOUL 单会话可见上下文（原型，未验收）
 
@@ -333,20 +336,16 @@ webview 都是 `channel-error` / `MissingPluginException`），
 - SOUL 的最近 50 条同步、PC/手机互通是官方自身能力，**不是可供任意第三方读取的私聊 SDK**。
   未确认官方私有历史全量 API 时，不假装有；更不绕过访问控制、解密数据库或读取 CAPTCHA/密码框。
   可见节点不足时报告不能建立可靠会话上下文，不能用通知文字冒充完整历史。
-- 原生读取层已经通过真实 CI [run 50296707316](https://github.com/quant-maker/moss/actions/runs/50296707316)（3774b35）的 Flutter/AGP/AAPT/Kotlin/C++ 构建；
-  新 APK 中 SOUL service、资源 scope、原通知监听、13 个插件与 MNN 的 18 个 arm64 库已通过静态验包。
-  此前 description 必须引用资源、`event.eventType` 的正确 getter 均由真实编译发现，不能拿临时 stub 代替这种验证。
-- `SoulDraftContext`/`composeLocalSoulDraft` 已把**主人显式选定**的对方原话与可选本人风格例句，
-  接入已有 `LocalLlmEngine.generate` 的 MNN 请求协议；`counterpartIndex` 无默认，kindText 之外不可当原话。
-  必须 supported/ready/config 齐备，失败不回云，结果仅为可编辑草稿，不自动发送，也不包装成 ChatReplyMessage/通知。
-  这不是 SOUL 或系统给出的身份验证，也不是完整聊天历史或无人值守连续聊天。
-- `SoulDraftPanel` 已接上述证据到界面：主人亲自选对方原话与可选本人风格例句；生成后可编辑，非空草稿重生先确认，
-  独立复制只报已复制、不是已发送。模型检查/下载仅在主人点击后启动，不搜联系人、不做通用发送、不给可见节点伪造通知身份。
-- 真正的来源/节点/会话变化会撤掉旧角色并通过 serial + identity + mounted 阻止迟到结果写入；仅读取时间变化不重置同节点选择。
+- 历史 CI [run 50296707316](https://github.com/quant-maker/moss/actions/runs/50296707316)（3774b35）曾验证旧包的原生读取层、SOUL service、资源 scope、通知监听、插件与当时的 MNN DSO。
+  那是旧版本构建事实，**不能充当 0.82.0 新 APK 的 MNN 删除或运行验证**；保留其编译教训，但新包必须独立验包。
+- 0.82.0 起 `SoulDraftContext.toDraftMessages` / `soulDraftPrompt` 只把**主人显式选定**的对方原话、可选本人风格例句和起草要求组成 provider-neutral prompt；
+  `counterpartIndex` 仍无默认，kindText 之外不可当原话，不改变原来的 toJson 角色/时间/来源语义。
+  主页面显式提供当前 OpenAI-compatible API（原在线或轻语）才起草；旧 `local_mnn` 不自动放行，没有 MNN 检查、下载或 JNI。
+- `SoulDraftPanel` 保留主人选择角色、生成后编辑、非空草稿重生先确认、独立复制与过期保护。
+  不搜联系人、不做通用发送、不给可见节点伪造通知身份；没有“模型已下载/已接上”的假状态。
+  真实 SOUL 能否给所需可见节点及真机 API 的生成质量/延迟仍要主人实际验证，不能从 mock 测试推导。
+- 真正的来源/节点/会话变化仍会撤掉旧角色并通过 serial + identity + mounted 阻止迟到结果写入；仅读取时间变化不重置同节点选择。
   一般刷新保留旧编辑但显著标过期；只有主人明确整段清掉时才同时清本地角色选择与草稿，且清段点击当下即使旧回调失效。
-- 目前全仓 **810/810** Dart/Widget/mock 用例通过且分析干净；这些仅证明读取/解析、owner_assertion、
-  调用协议、编辑/过期保护与回归。真实 SOUL 能否提供消息正文、方向、时间/附件提示，以及 OPPO 的真实 MNN 生成质量/延迟，
-  仍需在主人实际启用会话采集后确认，不能从这些测试结果推导已经读懂或已经能自动聊天。
 
 ### 调动摄像头：主人先同意，真拍到才看（v0.80.2）
 

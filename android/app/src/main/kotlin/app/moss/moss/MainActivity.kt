@@ -49,9 +49,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/replies")
             .setMethodCallHandler { call, result -> ChatReplies.handle(this, call, result) }
 
-        // 本地 MNN 仅用于文字草稿，不注册为 Flutter 插件。
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/local_llm")
-            .setMethodCallHandler { call, result -> LocalMnnBridge.handle(call, result) }
+        // App 内不再加载原生文字推理库；通知和 SOUL 通道保持独立。
 
         // 只在主人主动开启一次 SOUL 采集范围后才读取；不是新增 Flutter 插件。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "moss/soul_context")
@@ -167,12 +165,7 @@ class MainActivity : FlutterActivity() {
         facts["机型"] = "${Build.MANUFACTURER} ${Build.MODEL}"
         facts["系统"] = "Android ${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}）"
         facts["ABI"] = Build.SUPPORTED_ABIS.joinToString(", ")
-        // 这行只验证 MNN / llm / 自有 JNI 能否加载；**不代表模型已能生成**。
-        try {
-            facts["mnn_native"] = LocalMnnBridge.status()
-        } catch (e: Throwable) {
-            facts["mnn_native"] = "加载失败：${e.message ?: e.javaClass.simpleName}"
-        }
+        // MNN 已移除；语音、超分、通知和 SOUL 的系统诊断继续保留。
         val repliesGranted = ChatReplies.granted(this)
         facts["chat_reply_access"] = repliesGranted && ChatReplies.connected
         facts["聊天通知读取"] = if (!repliesGranted) {

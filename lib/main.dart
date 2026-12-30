@@ -50,8 +50,10 @@ import 'companion/proactive_context.dart';
 import 'companion/unread_messages.dart';
 import 'device/chat_reply.dart';
 import 'device/chat_reply_page.dart';
-import 'device/reply_composer.dart';
+import 'device/qingyu_api.dart';
 import 'device/reply_engine_preference.dart';
+import 'device/soul_draft_composer.dart';
+import 'device/soul_draft_context.dart';
 import 'device/video_download_page.dart';
 import 'device/video_link.dart';
 import 'companion/transcript.dart';
@@ -68,8 +70,6 @@ import 'companion/self_life.dart';
 import 'companion/owner_context.dart';
 import 'companion/conversation_intent.dart';
 import 'companion/reply_correction_context.dart';
-import 'companion/local_companion_chat.dart';
-import 'device/local_companion_model_card.dart';
 import 'companion/share_policy.dart';
 import 'companion/voice.dart';
 import 'companion/initiative_budget.dart';
@@ -1668,6 +1668,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             initialEngine: engine,
             onEngineChanged: ReplyEnginePreference.write,
             onDraft: _draftChatReply,
+            onSoulDraft: _draftSoulReply,
           ),
         ),
       );
@@ -1681,9 +1682,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     ChatReplyMessage message,
     String instruction,
   ) async {
-    if (await ReplyEnginePreference.read() == ReplyEngineKind.localMnn) {
-      // 本机路径失败就是失败，不能偷着把这条通知发到在线模型。
-      return composeLocalReply(message, instruction);
+    if (await ReplyEnginePreference.read() != ReplyEngineKind.online) {
+      // 旧选择不能被解释成授权把通知交给轻语或原来的在线服务。
+      throw StateError(kMnnRemovedMessage);
     }
     final Settings? settings = _settings;
     if (settings == null ||
@@ -1704,6 +1705,40 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return cleanReplyDraft(
         await _plainChat(settings, prompt, maxTokens: 240),
       );
+    } catch (e) {
+      final String? why = friendlyNetError(e, baseUrl: settings.baseUrl);
+      throw StateError(why == null ? '起草失败：$e' : '起草失败：$why');
+    }
+  }
+
+  /// SOUL 可见片段同样复用当前 OpenAI 兼容 API；旧 MNN 偏好必须先由主人明确迁移。
+  Future<String> _draftSoulReply(
+    SoulDraftContext draftContext,
+    String instruction,
+  ) async {
+    if (await ReplyEnginePreference.read() != ReplyEngineKind.online) {
+      throw StateError(kMnnRemovedMessage);
+    }
+    final Settings? settings = _settings;
+    if (settings == null ||
+        settings.apiKey.trim().isEmpty ||
+        settings.model.trim().isEmpty) {
+      throw StateError('还没配好模型和 Key：填好后才能起草，不会替你访问任何在线服务。');
+    }
+    try {
+      final String raw = await _plainChat(
+        settings,
+        soulDraftPrompt(draftContext, instruction: instruction),
+        maxTokens: 240,
+      );
+      if (RegExp(
+        r'<\|im_(?:start|end)\|>|\[IM_(?:START|END)\]',
+      ).hasMatch(raw)) {
+        throw StateError('结果混入了对话控制标记，这条先别发送。');
+      }
+      final String draft = cleanReplyDraft(raw);
+      if (draft.isEmpty) throw StateError('这次没有写出可发送的话，请再试一次。');
+      return draft;
     } catch (e) {
       final String? why = friendlyNetError(e, baseUrl: settings.baseUrl);
       throw StateError(why == null ? '起草失败：$e' : '起草失败：$why');
@@ -4002,17 +4037,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final s = _settings;
     if (text.isEmpty && capturedImage == null && _pendingImage == null) return;
     if (s == null) return;
-    if (!s.localCompanionMnn &&
-        (s.apiKey.isEmpty || s.baseUrl.isEmpty || s.model.isEmpty)) {
+    if (s.localCompanionMnn) {
+      // 0.81 的旧离线选择不是联网授权；在处理图片、记忆或工具前先阻断。
+      setState(() => _error = kMnnRemovedMessage);
+      return;
+    }
+    if (s.apiKey.isEmpty || s.baseUrl.isEmpty || s.model.isEmpty) {
       setState(() => _error = '先在右上角设置里填 Base URL、API Key 和模型名');
       return;
     }
-    if (s.localCompanionMnn && (capturedImage ?? _pendingImage) != null) {
-      setState(
-        () => _error =
-            '本机 Qwen3 0.6B 只处理文字，看不到这张图片；'
-            '已停止发送，不会改用在线模型替你识别。',
-      );
+    try {
+      // Rejects non-loopback cleartext before any Qingyu request is constructed.
+      validateSelectedChatBaseUrl(providerId: s.provider, baseUrl: s.baseUrl);
+    } catch (e) {
+      setState(() => _error = '$e');
       return;
     }
     if (_busy) {
@@ -4213,6 +4251,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<String> _runAgent() async {
     final s = _settings!;
+    if (s.localCompanionMnn) {
+      if (mounted) setState(() => _error = kMnnRemovedMessage);
+      return '';
+    }
     final target = _messages.last;
     _afterthoughtUsedForTurn = false;
     // 先把"主人这句话在很久以前是不是聊过"捞出来，再拼提示词。
@@ -4427,22 +4469,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     bool reveal = true,
     Endpoint? imageRoute,
   }) async {
-    if (s.localCompanionMnn) {
-      if (mounted) {
-        setState(() => _activity = '正在用手机的 Qwen3 0.6B 回答…');
-      }
-      final text = await LocalCompanionChat.reply(conversation: convo);
-      // JNI currently returns a complete bounded answer, not token events.
-      // Don't manufacture token-stream progress: show it once it really arrives.
-      if (mounted) {
-        setState(() {
-          target.content = text;
-          _waitingFirstToken = false;
-          _activity = '';
-        });
-      }
-      return (text: text, toolCalls: const <Map<String, dynamic>>[]);
-    }
+    if (s.localCompanionMnn) throw StateError(kMnnRemovedMessage);
     // Images need a vision-capable model; everything else stays on the chat one.
     final hasImage = convo.any((m) => m['content'] is List);
     final useVision =
@@ -4468,9 +4495,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
     if (useVision && mounted) setState(() => _activity = '正在看图（$model）…');
 
-    final base = rawBase.endsWith('/')
-        ? rawBase.substring(0, rawBase.length - 1)
-        : rawBase;
+    final base = validateSelectedChatBaseUrl(
+      providerId: s.provider,
+      baseUrl: rawBase,
+    );
     // Null retains the production HTTP client; only this widget's test entry
     // supplies a local MockClient instead of opening a real connection.
     final client = _httpClientFactoryForTesting?.call() ?? http.Client();
@@ -4507,6 +4535,35 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         );
       }
       throw Exception('HTTP ${resp.statusCode}: $short');
+    }
+
+    final String contentType =
+        resp.headers['content-type']?.toLowerCase() ?? '';
+    if (!contentType.contains('text/event-stream')) {
+      // Qingyu may honor stream=false or return a normal completion after a
+      // streamed request. Parse the real non-stream envelope instead of turning
+      // a JSON message into an empty assistant bubble.
+      final String body = await resp.stream.bytesToString();
+      final Map<String, dynamic> decoded =
+          jsonDecode(body) as Map<String, dynamic>;
+      _noteUsage(decoded['usage']);
+      final List<dynamic> choices =
+          decoded['choices'] as List<dynamic>? ?? const [];
+      final Map? first = choices.isEmpty ? null : choices.first as Map;
+      final Map? message = first?['message'] as Map?;
+      final Map? delta = first?['delta'] as Map?;
+      final String text =
+          (message?['content'] as String? ?? delta?['content'] as String? ?? '')
+              .trim();
+      client.close();
+      _client = null;
+      if (mounted) {
+        setState(() {
+          target.content = text;
+          _waitingFirstToken = false;
+        });
+      }
+      return (text: text, toolCalls: const <Map<String, dynamic>>[]);
     }
 
     final buffer = StringBuffer();
@@ -7417,39 +7474,61 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 这些调用不需要「先想一段」：在推理型模型上，思考过程会把 max_tokens 吃光，
   /// `content` 返回空串（翻译提示词曾因此整段丢掉）。所以默认关掉推理，遇到不认
   /// 这个参数的网关再退回普通请求。
-  Future<String> _plainChat(Settings s, String prompt, {int? maxTokens}) async {
-    final base = s.baseUrl.endsWith('/')
-        ? s.baseUrl.substring(0, s.baseUrl.length - 1)
-        : s.baseUrl;
+  @visibleForTesting
+  Future<String> debugPlainChatForTesting(
+    Settings s,
+    String prompt, {
+    required http.Client client,
+    int? maxTokens,
+  }) => _plainChat(s, prompt, maxTokens: maxTokens, clientForTesting: client);
 
-    Future<http.Response> send({required bool quiet}) => http
-        .post(
-          Uri.parse('$base/chat/completions'),
-          headers: {
-            'content-type': 'application/json',
-            'authorization': 'Bearer ${s.apiKey}',
-          },
-          body: jsonEncode({
-            'model': s.model,
-            'stream': false,
-            if (maxTokens != null) 'max_tokens': maxTokens,
-            if (quiet) 'reasoning_effort': 'none',
-            'messages': [
-              {'role': 'user', 'content': prompt},
-            ],
-          }),
-        )
-        .timeout(const Duration(seconds: 90));
+  Future<String> _plainChat(
+    Settings s,
+    String prompt, {
+    int? maxTokens,
+    http.Client? clientForTesting,
+  }) async {
+    if (s.localCompanionMnn) throw StateError(kMnnRemovedMessage);
+    final String base = validateSelectedChatBaseUrl(
+      providerId: s.provider,
+      baseUrl: s.baseUrl,
+    );
+    final http.Client client = clientForTesting ?? http.Client();
 
-    var res = await send(quiet: true);
-    if (res.statusCode == 400) res = await send(quiet: false);
-    if (res.statusCode != 200) {
-      throw StateError('memory chat HTTP ${res.statusCode}');
+    try {
+      Future<http.Response> send({required bool quiet}) => client
+          .post(
+            Uri.parse('$base/chat/completions'),
+            headers: {
+              'content-type': 'application/json',
+              'authorization': 'Bearer ${s.apiKey}',
+            },
+            body: jsonEncode({
+              'model': s.model,
+              'stream': false,
+              if (maxTokens != null) 'max_tokens': maxTokens,
+              if (quiet) 'reasoning_effort': 'none',
+              'messages': [
+                {'role': 'user', 'content': prompt},
+              ],
+            }),
+          )
+          .timeout(const Duration(seconds: 90));
+
+      var res = await send(quiet: true);
+      if (res.statusCode == 400) res = await send(quiet: false);
+      if (res.statusCode != 200) {
+        throw StateError('HTTP ${res.statusCode}: ${res.body}');
+      }
+      final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      _noteUsage(j['usage']);
+      final List<dynamic> choices = j['choices'] as List<dynamic>? ?? const [];
+      if (choices.isEmpty) throw StateError('模型响应中没有 choices');
+      final msg = (choices.first as Map)['message'] as Map;
+      return (msg['content'] as String? ?? '').trim();
+    } finally {
+      if (clientForTesting == null) client.close();
     }
-    final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-    _noteUsage(j['usage']);
-    final msg = ((j['choices'] as List).first as Map)['message'] as Map;
-    return (msg['content'] as String? ?? '').trim();
   }
 
   /// 结账：把走完的日子折成日结，再往上折周/月。启动后跑一次，之后每天 23:10 一次。
@@ -8220,6 +8299,9 @@ class SettingsPage extends StatefulWidget {
   /// 从指挥台入口进来、还没配地址时：直接滚到工具箱那一段。
   final bool focusToolbox;
 
+  @visibleForTesting
+  final http.Client Function()? httpClientFactoryForTesting;
+
   const SettingsPage({
     super.key,
     required this.initial,
@@ -8237,6 +8319,7 @@ class SettingsPage extends StatefulWidget {
     this.inboxCount = 0,
     this.focusComfy = false,
     this.focusToolbox = false,
+    this.httpClientFactoryForTesting,
   });
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -8296,6 +8379,8 @@ class _SettingsPageState extends State<SettingsPage> {
   late String _provider;
   late bool _localCompanion;
   late EndpointMemory _endpoints;
+  bool _qingyuTesting = false;
+  String _qingyuStatus = '';
   Timer? _autosave;
 
   /// 保存失败要说出来，不能悄悄吞掉（这本就是主人报的毛病）。
@@ -9293,18 +9378,60 @@ $_saveDetail
     }
   }
 
+  Future<void> _testQingyu() async {
+    final String raw = _base.text.trim();
+    if (_qingyuTesting) return;
+    setState(() {
+      _qingyuTesting = true;
+      _qingyuStatus = '正在检查你手动启动的轻语本地 API…';
+    });
+    final http.Client? injected = widget.httpClientFactoryForTesting?.call();
+    final http.Client? owned = injected == null ? http.Client() : null;
+    final http.Client client = injected ?? owned!;
+    try {
+      final Uri base = validateQingyuBaseUri(raw);
+      final QingyuApi api = QingyuApi(
+        baseUri: base,
+        apiKey: _key.text,
+        client: client,
+      );
+      final Map<String, Object?> health = await api.health();
+      final List<String> models = await api.models();
+      if (!mounted) return;
+      setState(() {
+        _models = models;
+        _modelError = null;
+        _qingyuStatus =
+            '轻语 API 已连通：service=${health['status'] ?? health['version'] ?? 'ok'}；'
+            '读取到 ${models.length} 个模型。请选择服务实际返回或轻语当前复制的模型名。';
+      });
+    } catch (e) {
+      if (mounted) setState(() => _qingyuStatus = '轻语尚未连通或返回 API 错误：$e');
+    } finally {
+      owned?.close();
+      if (mounted) setState(() => _qingyuTesting = false);
+    }
+  }
+
   Future<void> _loadModels() async {
     setState(() {
       _loadingModels = true;
       _modelError = null;
     });
     try {
-      final raw = _base.text.trim();
-      final base = raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
-      final res = await http.get(
-        Uri.parse('$base/models'),
-        headers: {'authorization': 'Bearer ${_key.text.trim()}'},
+      final base = validateSelectedChatBaseUrl(
+        providerId: _provider,
+        baseUrl: _base.text,
       );
+      final http.Client? injected = widget.httpClientFactoryForTesting?.call();
+      final Uri uri = Uri.parse('$base/models');
+      final Map<String, String> headers = <String, String>{
+        'authorization': 'Bearer ${_key.text.trim()}',
+      };
+      // Production http.get owns its transient client; the test seam owns none.
+      final res = injected == null
+          ? await http.get(uri, headers: headers)
+          : await injected.get(uri, headers: headers);
       if (!mounted) return;
       if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
       final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
@@ -9951,24 +10078,66 @@ $_saveDetail
                               },
                             ),
                           ),
-                          if (!kIsWeb) ...[
-                            SettingsRow(
-                              label: '本机主聊天',
-                              description: _localCompanion
-                                  ? '已选本机对话；下面的在线配置保留，关闭即可恢复。'
-                                  : 'Qwen3 0.6B · 由你手动启用，原在线厂商和 Key 保留。'
-                                        '只有点准备模型才会下载。',
-                              child: Switch.adaptive(
-                                key: const ValueKey('settings-local-companion'),
-                                value: _localCompanion,
-                                onChanged: (enabled) {
-                                  setState(() => _localCompanion = enabled);
-                                  unawaited(_persist());
-                                },
+                          if (_provider == 'qingyu') ...[
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '先在轻语 0.3.0 → 设置 → 本地 API（给 Moss）中，由你主动启动服务。'
+                                    '把它复制的实际 API Key 与当前模型填在下方；Moss 不会替你启动轻语。',
+                                    style: AppType.caption.copyWith(
+                                      color: AppPalette.text2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.s),
+                                  OutlinedButton.icon(
+                                    key: const ValueKey('settings-qingyu-test'),
+                                    onPressed: _qingyuTesting
+                                        ? null
+                                        : _testQingyu,
+                                    icon: const Icon(
+                                      Icons.health_and_safety_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      _qingyuTesting ? '正在检查轻语…' : '测试轻语连接',
+                                    ),
+                                  ),
+                                  if (_qingyuStatus.isNotEmpty) ...[
+                                    const SizedBox(height: AppSpacing.s),
+                                    Text(
+                                      _qingyuStatus,
+                                      key: const ValueKey(
+                                        'settings-qingyu-status',
+                                      ),
+                                      style: AppType.caption,
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
-                            if (_localCompanion)
-                              const LocalCompanionModelCard(),
+                          ],
+                          if (_localCompanion) ...[
+                            SettingsRow(
+                              label: '旧版本机选择需要处理',
+                              description: kMnnRemovedMessage,
+                              child: FilledButton.icon(
+                                key: const ValueKey(
+                                  'settings-accept-online-after-mnn',
+                                ),
+                                onPressed: () {
+                                  setState(() => _localCompanion = false);
+                                  unawaited(_persist());
+                                },
+                                icon: const Icon(
+                                  Icons.cloud_done_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('明确恢复使用当前在线配置'),
+                              ),
+                            ),
                             const SizedBox(height: 14),
                           ],
                           Padding(
@@ -9978,11 +10147,15 @@ $_saveDetail
                               onPressed: () {
                                 Navigator.of(context).push(
                                   MaterialPageRoute<void>(
-                                    builder: (context) => const ModelCleanupPage(),
+                                    builder: (context) =>
+                                        const ModelCleanupPage(),
                                   ),
                                 );
                               },
-                              icon: const Icon(Icons.folder_delete_outlined, size: 18),
+                              icon: const Icon(
+                                Icons.folder_delete_outlined,
+                                size: 18,
+                              ),
                               label: const Text('卸载前清理本机模型'),
                             ),
                           ),

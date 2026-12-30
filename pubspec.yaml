@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.81.3+813
+version: 0.82.0+820
 
 environment:
   sdk: ^3.9.0
@@ -133,8 +133,7 @@ flutter:
     - assets/games/fable/games/tuktuk/
     - assets/games/fable/games/webshoot/
     - assets/vendor/
-    # 父目录不会递归收集 mnn/ 里的 LICENSE.txt，子目录必须显式列出。
-    - assets/vendor/mnn/
+    # MNN was retired in 0.82.0; no MNN vendor asset is included.
     - assets/scene/
     - assets/avatar/
     - assets/icons/

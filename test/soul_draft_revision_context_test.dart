@@ -20,7 +20,7 @@ SoulContextSnapshot _snapshot() => SoulContextSnapshot(
 );
 
 Map<String, Object?> _decodeUser(SoulDraftContext context) {
-  final messages = context.toLocalLlmMessages();
+  final messages = context.toDraftMessages();
   return (jsonDecode(messages.last.text) as Map).cast<String, Object?>();
 }
 
@@ -66,7 +66,7 @@ void main() {
     expect(context.toJson()['localDraftBeforeEdit'], expectedLocalDraft);
 
     // Exercise the real factory -> prompt wire path rather than a mock schema.
-    final messages = context.toLocalLlmMessages();
+    final messages = context.toDraftMessages();
     final user = (jsonDecode(messages.last.text) as Map)
         .cast<String, Object?>();
     final capture = _object(user, 'capture');
@@ -97,7 +97,7 @@ void main() {
     final user = _decodeUser(context);
     expect(_object(user, 'capture'), isNot(contains('localDraftBeforeEdit')));
     expect(user['owner_instruction'], '根据机主选定的对方原话，起草一条自然、简短的回复。');
-    final system = context.toLocalLlmMessages().first.text;
+    final system = context.toDraftMessages().first.text;
     expect(system, isNot(contains('localDraftBeforeEdit')));
     expect(system, isNot(contains('owner_visible_editor')));
   });

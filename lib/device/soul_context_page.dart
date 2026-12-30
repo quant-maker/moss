@@ -12,9 +12,10 @@ import 'soul_draft_panel.dart';
 const String soulConversationArchiveKey = 'moss.soul.session.v1';
 
 class SoulContextPage extends StatefulWidget {
-  const SoulContextPage({super.key, this.gateway});
+  const SoulContextPage({super.key, this.gateway, this.onSoulDraft});
 
   final SoulContextGateway? gateway;
+  final SoulLocalDraftGenerator? onSoulDraft;
 
   @override
   State<SoulContextPage> createState() => _SoulContextPageState();
@@ -517,6 +518,7 @@ class _SoulContextPageState extends State<SoulContextPage>
                 isArchivedOwnerSaved: showingArchive,
                 clearRevision: _draftClearRevision,
                 interactionEnabled: !_busy,
+                generate: widget.onSoulDraft ?? defaultSoulLocalDraftGenerator,
               ),
               if (_notice.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.s),

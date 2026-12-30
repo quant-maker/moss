@@ -47,8 +47,9 @@ String? modelCleanupPathProblem(
 
   final String slashed = rawPath.replaceAll('\\', '/');
   final List<String> segments = slashed.split('/');
-  if (segments.any((String segment) => segment == '..'))
+  if (segments.any((String segment) => segment == '..')) {
     return '模型目录不能含 .. 路径段';
+  }
   if (segments.any((String segment) => segment == '.')) return '模型目录不能含 . 路径段';
   final List<String> names = segments
       .where((String segment) => segment.isNotEmpty)
@@ -95,8 +96,8 @@ class NativeUninstallCleanupProcess implements UninstallCleanupProcess {
       directoryLister: _realList,
       lengthReader: _realLength,
       directoryDeleter: _realDelete,
-      // 当前没有跨 ASR/TTS/MNN/超分的统一空闲状态。界面必须如实说明，
-      // 不能把“没接入”写成“已验证全部停止”。
+      // 当前没有跨 ASR/TTS/超分的统一空闲状态。旧 MNN 仅列作残留清理，
+      // 不会启动生成；界面仍不能把“没接入”写成“已验证全部停止”。
       idleProbe: null,
       platformSupported: Platform.isAndroid,
     );
@@ -257,9 +258,10 @@ class NativeUninstallCleanupProcess implements UninstallCleanupProcess {
         preflightErrors.addAll(problems);
       }
 
-      if (_idleProbe != null) {
+      final ModelCleanupIdleProbe? idleProbe = _idleProbe;
+      if (idleProbe != null) {
         try {
-          if (!await _idleProbe!()) {
+          if (!await idleProbe()) {
             preflightErrors.add('检测到模型下载或生成仍在进行，请先等待结束');
           }
         } catch (error) {

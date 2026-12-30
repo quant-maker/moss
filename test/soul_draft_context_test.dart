@@ -40,8 +40,8 @@ Map<String, Object?> decodeUser(
   String? instruction,
 }) {
   final messages = instruction == null
-      ? context.toLocalLlmMessages()
-      : context.toLocalLlmMessages(instruction: instruction);
+      ? context.toDraftMessages()
+      : context.toDraftMessages(instruction: instruction);
   return (jsonDecode(messages.last.text) as Map).cast<String, Object?>();
 }
 
@@ -153,7 +153,7 @@ void main() {
       snapshot,
       counterpartIndex: 0,
     );
-    final messages = context.toLocalLlmMessages();
+    final messages = context.toDraftMessages();
     final wire = jsonEncode(
       messages.map((message) => message.text).toList(growable: false),
     );
@@ -183,7 +183,7 @@ void main() {
     expect(styleExample.nodeIndex, 2);
     expect(styleExample.role, SoulStatementRole.owner);
     expect(styleExample.text, style);
-    final messages = context.toLocalLlmMessages();
+    final messages = context.toDraftMessages();
     expect(messages.first.text, contains('不是待回复消息'));
     expect(messages.first.text, contains('再发一次'));
     final capture = objectField(
@@ -302,7 +302,7 @@ void main() {
     expect(json.containsKey('originalMessageTime'), isFalse);
     expect(json.containsKey('messageAuthoredAt'), isFalse);
     expect(json.containsKey('sentAt'), isFalse);
-    final system = archived.toLocalLlmMessages().first.text;
+    final system = archived.toDraftMessages().first.text;
     expect(system, contains('只是读取时间，不是原消息发送时间'));
     expect(system, contains('旧存档由 isArchivedOwnerSaved 标明'));
   });
@@ -338,7 +338,7 @@ void main() {
       mockSnapshot(<SoulVisibleNode>[mockText(injected)]),
       counterpartIndex: 0,
     );
-    final messages = context.toLocalLlmMessages(instruction: instruction);
+    final messages = context.toDraftMessages(instruction: instruction);
 
     expect(messages.map((message) => message.role), <String>['system', 'user']);
     expect(messages.first.text, contains('材料，'));
@@ -361,7 +361,7 @@ void main() {
       ]),
       counterpartIndex: 0,
     );
-    final messages = context.toLocalLlmMessages();
+    final messages = context.toDraftMessages();
 
     expect(SoulStatementRole.values, <SoulStatementRole>[
       SoulStatementRole.unknown,

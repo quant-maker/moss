@@ -1,76 +1,61 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moss/device/local_llm.dart';
 
 void main() {
-  group('real JNI Java List contract', () {
-    test('native consumes List rather than Java object arrays', () {
-      final source = File(
-        'android/app/src/main/cpp/moss_llm.cpp',
+  test(
+    'retired Java List JNI contract cannot be instantiated from current source',
+    () {
+      expect(
+        File('android/app/src/main/cpp/moss_llm.cpp').existsSync(),
+        isFalse,
+      );
+      expect(
+        File(
+          'android/app/src/main/kotlin/app/moss/moss/LocalMnnBridge.kt',
+        ).existsSync(),
+        isFalse,
+      );
+      for (final String path in <String>[
+        'android/app/build.gradle.kts',
+        'android/app/src/main/kotlin/app/moss/moss/MainActivity.kt',
+        'lib/main.dart',
+        'lib/device/chat_reply_page.dart',
+        'lib/device/soul_draft_panel.dart',
+      ]) {
+        final String source = File(path).readAsStringSync();
+        expect(source, isNot(contains('Java_app_moss_moss_LocalMnnBridge')));
+        expect(source, isNot(contains('LocalMnnBridge.generate')));
+        expect(source, isNot(contains('MethodChannel(\'moss/local_llm\')')));
+      }
+    },
+  );
+
+  test(
+    'source removal does not erase still-used independent native libraries or channels',
+    () {
+      expect(File('lib/diag/machine_native_io.dart').existsSync(), isTrue);
+      expect(File('lib/device/chat_reply.dart').existsSync(), isTrue);
+      expect(File('lib/device/soul_context_models.dart').existsSync(), isTrue);
+      final String manifest = File(
+        'android/app/src/main/AndroidManifest.xml',
       ).readAsStringSync();
+      expect(manifest, contains('android.permission.INTERNET'));
+      expect(manifest, contains('BIND_NOTIFICATION_LISTENER_SERVICE'));
+      expect(manifest, contains('android.support.FILE_PROVIDER_PATHS'));
+      final String activity = File(
+        'android/app/src/main/kotlin/app/moss/moss/MainActivity.kt',
+      ).readAsStringSync();
+      expect(activity, contains('moss/replies'));
+      expect(activity, contains('moss/soul_context'));
+      expect(activity, contains('videoDownloads.attach(flutterEngine)'));
       expect(
-        source,
-        contains('jstring config, jobject messages, jint maxTokens'),
+        File(
+          'android/app/src/main/kotlin/app/moss/moss/VideoDownloadBridge.kt',
+        ).readAsStringSync(),
+        contains('moss/video_downloads'),
       );
-      expect(source, contains('env->FindClass("java/util/List");'));
-      expect(source, contains('env->GetMethodID(listClass, "size", "()I");'));
-      expect(
-        source,
-        contains(
-          'env->GetMethodID(listClass, "get", "(I)Ljava/lang/Object;");',
-        ),
-      );
-      expect(source, contains('env->CallIntMethod(messages, sizeMethod);'));
-      expect(
-        source,
-        contains('env->CallObjectMethod(messages, getMethod, i);'),
-      );
-      expect(source, contains('env->DeleteLocalRef(listClass);'));
-      expect(source, isNot(contains('jobjectArray messages,')));
-      expect(source, isNot(contains('env->GetArrayLength(messages);')));
-      expect(
-        source,
-        isNot(contains('env->GetObjectArrayElement(messages, i);')),
-      );
-      expect(source, contains('Java_app_moss_moss_LocalMnnBridge_generate'));
-    });
-  });
-
-  group('Dart to native-invocable role/text maps', () {
-    tearDown(() => LocalLlmEngine.invokerForTesting = null);
-
-    test(
-      'keeps owner question, prior viewpoint and later request in order',
-      () async {
-        Map<String, dynamic>? capturedArgs;
-        LocalLlmEngine.invokerForTesting = (method, args) async {
-          expect(method, 'generate');
-          capturedArgs = Map<String, dynamic>.from(args);
-          return '一份来自本地调用桩的回答';
-        };
-        final answer = await LocalLlmEngine.generate(
-          configPath: '/synthetic/qwen/config.json',
-          messages: [
-            (role: 'user', text: '死亡意味着什么，你怎么看？'),
-            (role: 'assistant', text: '我认为应该珍惜当下。'),
-            (role: 'user', text: '别回避，展开你刚才的观点。'),
-          ],
-          maxNewTokens: 160,
-        );
-        expect(answer, '一份来自本地调用桩的回答');
-        expect(capturedArgs, isNotNull);
-        expect(capturedArgs!['configPath'], '/synthetic/qwen/config.json');
-        expect(capturedArgs!['maxNewTokens'], 160);
-        final messages = (capturedArgs!['messages'] as List)
-            .cast<Map<String, dynamic>>();
-        expect(messages.map((m) => m['role']), ['user', 'assistant', 'user']);
-        expect(messages.map((m) => m['text']), [
-          '死亡意味着什么，你怎么看？',
-          '我认为应该珍惜当下。',
-          '别回避，展开你刚才的观点。',
-        ]);
-      },
-    );
-  });
+      expect(activity, isNot(contains('moss/local_llm')));
+    },
+  );
 }
