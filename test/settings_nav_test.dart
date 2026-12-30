@@ -72,6 +72,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings-open-model')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings-section-model')), findsOneWidget);
+    expect(find.byKey(const ValueKey('settings-model-cleanup')), findsOneWidget);
     expect(find.text('模型与密钥'), findsWidgets, reason: '标题要跟着变');
 
     await tester.tap(find.byKey(const ValueKey('settings-back-home')));

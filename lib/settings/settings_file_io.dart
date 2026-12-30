@@ -159,6 +159,10 @@ String _safeTemp() {
   }
 }
 
+/// 只读查询候选目录，供不会创建任何文件的模型清理检查使用。
+/// 与 primaryStoreDir 不同，这里不建目录，也不写 .probe。
+Future<List<Directory>> primaryStoreCandidates() => _candidatesAsync();
+
 /// 给别的模块（记忆库这类）用的：第一层能写进去的目录。
 ///
 /// 以前只有设置和历史走这条路，记忆库还在用 `path_provider`——

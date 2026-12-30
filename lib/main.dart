@@ -113,6 +113,7 @@ import 'ui/media_save.dart';
 import 'ui/scrim.dart';
 import 'ui/surfaces.dart';
 import 'ui/theme.dart';
+import 'ui/uninstall_cleanup_page.dart';
 import 'ui/upscale_page.dart';
 import 'ui/vision_probe_tile.dart';
 import 'diag/capability.dart';
@@ -9970,7 +9971,21 @@ $_saveDetail
                               const LocalCompanionModelCard(),
                             const SizedBox(height: 14),
                           ],
-                          const SizedBox(height: 14),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: OutlinedButton.icon(
+                              key: const ValueKey('settings-model-cleanup'),
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (context) => const ModelCleanupPage(),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.folder_delete_outlined, size: 18),
+                              label: const Text('卸载前清理本机模型'),
+                            ),
+                          ),
                           SettingsRow(
                             label: 'Base URL',
                             description: 'OpenAI 兼容，不带 /chat/completions',
