@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,7 +28,7 @@ def main():
     command = ["cargo", "build", "--release", "--locked", "--offline",
                "--manifest-path", str(source / "Cargo.toml")]
     if args.macos_universal:
-        if os.uname().sysname != "Darwin":
+        if sys.platform != "darwin":
             raise RuntimeError("Universal macOS build requires a macOS host")
         targets = ("x86_64-apple-darwin", "aarch64-apple-darwin")
         for target in targets:
@@ -36,7 +37,7 @@ def main():
         destination.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["lipo", "-create"] + [str(source / "target" / target / "release/libtinyasr.dylib")
                         for target in targets] + ["-output", str(destination)], check=True)
-        subprocess.run(["lipo", "-verify_arch", "x86_64", "arm64", str(destination)], check=True)
+        subprocess.run(["lipo", str(destination), "-verify_arch", "x86_64", "arm64"], check=True)
         return
     if args.android:
         if env.get("GITHUB_ACTIONS") != "true":
