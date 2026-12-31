@@ -21,7 +21,7 @@ class ProbeItem {
   final bool ok;
   final String detail;
 
-  /// 这一项不行的时候能不能当场修：值是模型种类（`asr_dolphin` / `tts_kokoro` …）。
+  /// 这一项不行的时候能不能当场修：值是模型种类（`asr_tinyasr` / `tts_kokoro` …）。
   /// 体检单只负责"说出来"，能顺手修掉的就不让主人自己去找入口。
   final String? fix;
 

@@ -46,7 +46,8 @@ void main() {
         '你烦的是哪一点？',
         '那我不交卷了，问你一句：你几点睡的？',
       ]);
-      expect(nudge, contains('不要出现问号'));
+      expect(nudge, contains('不要为了延续聊天再反问'));
+      expect(nudge, contains('必需的信息'));
       expect(nudge, contains('连着 2 轮'));
     });
 

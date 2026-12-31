@@ -61,15 +61,14 @@ bool numberedStructure(String text) {
 /// 这一轮当场要改的地方。空字符串表示不用改。
 ///
 /// [assistantTurns] 是他最近说过的话（旧→新）。
-String voiceNudge(List<String> assistantTurns) {
+String voiceNudge(List<String> assistantTurns, {bool allowStructure = false}) {
   if (assistantTurns.isEmpty) return '';
   final List<String> out = <String>[];
 
   final int streak = questionStreak(assistantTurns);
   if (streak >= 2) {
-    out.add('你连着 $streak 轮都在问他。这一轮**不要出现问号**：'
-        '说一句你自己的判断，或者讲一件今天你看到、跟你们有关的具体小事。'
-        '问句攒着，等他先开口。');
+    out.add('你连着 $streak 轮都在问他。这一轮先说对眼前这件事的具体判断，'
+        '不要为了延续聊天再反问。只有缺少完成当前请求必需的信息时才问一句。');
   }
 
   final String last = assistantTurns.last;
@@ -77,7 +76,7 @@ String voiceNudge(List<String> assistantTurns) {
     out.add('上一轮你在分析自己怎么说话（真人不会这么干）。'
         '这一轮别再解释你自己、别再提「调整」「接受」，直接说具体的事。');
   }
-  if (numberedStructure(last)) {
+  if (!allowStructure && numberedStructure(last)) {
     out.add('上一轮你在分条列点。这一轮就用平常说话的口吻，一句接一句，不要点号。');
   }
   return out.join('');

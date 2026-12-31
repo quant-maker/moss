@@ -1,12 +1,12 @@
+import 'asr_models.dart';
+
 /// Web build: there is no offline recogniser here (browsers route speech to a
 /// remote service), so the cloud path stays in charge.
 class LocalAsrImpl {
-  static Future<LocalAsrImpl> create({String kind = 'dolphin'}) async => LocalAsrImpl();
+  static Future<LocalAsrImpl> create({String kind = kDefaultAsrModel}) async =>
+      LocalAsrImpl();
 
-  static const models = <String, String>{
-    'dolphin': 'Dolphin 2025（99 MB，快）',
-    'sensevoice': 'SenseVoice（228 MB，方言更强）',
-  };
+  static const models = kLocalAsrModels;
 
   Future<bool> get ready async => false;
 

@@ -31,6 +31,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.onHistory,
     this.onReplies,
     this.onVideoDownloads,
+    this.onSelfJournal,
   });
 
   static const double height = 68;
@@ -67,6 +68,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onHistory;
   final VoidCallback? onReplies;
   final VoidCallback? onVideoDownloads;
+  final VoidCallback? onSelfJournal;
 
   // 68 is the **content** height. Scaffold's `primary: true` path adds the
   // status-bar inset on top, so this widget must stay `primary`.
@@ -161,8 +163,15 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
                 onSettings: onSettings,
                 comfyOnline: comfyOnline,
                 onHistory: onHistory,
+                onSelfJournal: onSelfJournal,
               )
             else ...<Widget>[
+              if (onSelfJournal != null)
+                _ActionIcon(
+                  icon: Icons.spa_outlined,
+                  tooltip: '自己的事',
+                  onPressed: onSelfJournal!,
+                ),
               // Accent (red) is reserved for transient states — recording,
               // thinking, errors. Primary actions use gold.
               _ActionIcon(
@@ -321,6 +330,7 @@ class _MoreMenu extends StatelessWidget {
     this.onHistory,
     this.onReplies,
     this.onVideoDownloads,
+    this.onSelfJournal,
   });
 
   final VoidCallback onFootprints;
@@ -334,6 +344,7 @@ class _MoreMenu extends StatelessWidget {
   final VoidCallback? onHistory;
   final VoidCallback? onReplies;
   final VoidCallback? onVideoDownloads;
+  final VoidCallback? onSelfJournal;
 
   @override
   Widget build(BuildContext context) {
@@ -344,6 +355,8 @@ class _MoreMenu extends StatelessWidget {
       color: AppPalette.surfaceHi,
       onSelected: (String value) {
         switch (value) {
+          case 'self':
+            onSelfJournal?.call();
           case 'footprints':
             onFootprints();
           case 'comfy':
@@ -367,6 +380,12 @@ class _MoreMenu extends StatelessWidget {
         }
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+        if (onSelfJournal != null)
+          PopupMenuItem<String>(
+            key: const ValueKey('chat-self-journal'),
+            value: 'self',
+            child: _MenuRow(icon: Icons.spa_outlined, label: '自己的事'),
+          ),
         if (onReplies != null)
           PopupMenuItem<String>(
             value: 'replies',

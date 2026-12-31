@@ -20,15 +20,15 @@ void main() {
     expect(game.landscapeHint, isFalse);
     expect(game.entryAsset, '${root}index.html');
     expect(loadBuiltinEntry('builtin:tofu_dodge'), '${root}index.html');
-    // These values intentionally distinguish 0.82.0 from 0.810 and 0.80.10.
-    const String expected = 'version: 0.82.0+820';
+    // These values intentionally keep the displayed and packaged current versions in sync.
+    const String expected = 'version: 0.83.0+830';
     final String pubspec = File('pubspec.yaml').readAsStringSync();
     expect(pubspec.replaceAll('\r\n', '\n'), contains('\n$expected\n'));
     expect(pubspec, isNot(contains('version: 0.810+810')));
-    expect(kMossVersion, '0.82.0');
+    expect(kMossVersion, '0.83.0');
     expect(kChangeNotes.first.version, kMossVersion);
     expect(
-      kChangeNotes.where((item) => item.version == '0.82.0'),
+      kChangeNotes.where((item) => item.version == '0.83.0'),
       hasLength(1),
     );
     expect(pubspec, contains('- $root'));

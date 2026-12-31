@@ -1,0 +1,2 @@
+# Preserve the byte-pinned upstream snapshot on Windows checkouts as well.
+native/tinyasr/vendor/** -text

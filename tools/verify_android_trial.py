@@ -44,13 +44,13 @@ def execute(args):
 
 def split_xmltree_line(line):
     """Return indentation, node kind, token and body for one AAPT E:/A: line."""
-    match = re.match(r"^(\s*)([EA]):\s*(.*)$", line)
+    match = re.match(r"^(\s*)([EAC]):\s*(.*)$", line)
     if match is None:
         return None
     indent, kind, body = match.groups()
     if kind == "A":
         # Literal attributes can be `path="..."`, with no namespace/ID prefix.
-        token = re.split(r"[\s(=]", body, 1)[0]
+        token = re.split(r"[\s(=]", body, maxsplit=1)[0]
     else:
         token = body.split(None, 1)[0]
     return len(indent), kind, token, body
@@ -207,31 +207,33 @@ def parse_named_xml_resources(resources_dump, resource_name):
         r"^\s*(?:spec\s+)?resource\s+(?P<id>0x[0-9a-fA-F]+)\s+"
         r"(?:(?P<package>[A-Za-z_][A-Za-z0-9_.]*):)?xml/(?P<name>[A-Za-z0-9_]+)\b"
     )
-    records = []
+    records = {}
     current = None
     for line in resources_dump.splitlines():
         match = header.match(line)
         if match is not None:
-            if current is not None:
-                records.append(current)
             current = None
             if match.group("name") == resource_name:
-                current = {
+                key = (int(match.group("id"), 16), match.group("package"))
+                current = records.setdefault(key, {
                     "id": match.group("id"),
                     "package": match.group("package"),
                     "paths": set(),
                     "data_indices": set(),
-                }
+                })
                 current["paths"].update(re.findall(r"res/[A-Za-z0-9_./-]+\.xml", line[match.end():]))
                 value = re.search(r"\bt=0x03\s+d=(0x[0-9a-fA-F]+|[0-9]+)\b", line[match.end():])
                 if value is not None:
                     current["data_indices"].add(int(value.group(1), 0))
             continue
+        if re.match(r"^\s*(?:spec\s+)?resource\s+0x", line):
+            current = None
         if current is not None:
             current["paths"].update(re.findall(r"res/[A-Za-z0-9_./-]+\.xml", line))
-    if current is not None:
-        records.append(current)
-    return records
+            value = re.search(r"\bt=0x03\s+d=(0x[0-9a-fA-F]+|[0-9]+)\b", line)
+            if value is not None:
+                current["data_indices"].add(int(value.group(1), 0))
+    return list(records.values())
 
 
 def resource_debug_excerpt(resources_dump):
@@ -277,7 +279,7 @@ def verify_loopback_network_policy(manifest_tree, network_tree, resources_dump,
         resolved_paths.update(record["paths"])
         for data_index in record["data_indices"]:
             resolved_paths.add(resource_table_string(resource_table_bytes, data_index))
-    if len(matching) > 1 or (resolved_paths and network_entry not in resolved_paths):
+    if len(matching) != 1 or resolved_paths != {network_entry}:
         raise AssertionError("network_security_config resource does not resolve to its actual XML")
     rows = xmltree_rows(network_tree)
     base = xmltree_elements(rows, "base-config")
@@ -292,6 +294,13 @@ def verify_loopback_network_policy(manifest_tree, network_tree, resources_dump,
                 raise AssertionError("Qingyu cleartext must not enable subdomains")
             domain_name = (aapt_string_attribute(domain, "value")
                            or aapt_string_attribute(domain, "text"))
+            if not domain_name:
+                text_nodes = [row[3] for row in domain[1:] if row[1] == "C"]
+                if len(text_nodes) == 1:
+                    try:
+                        domain_name = json.loads(text_nodes[0])
+                    except (ValueError, TypeError):
+                        pass
             if not domain_name:
                 raise AssertionError("Cannot read cleartext domain name from AAPT domain element")
             domains.add(domain_name)
@@ -426,6 +435,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("apk", type=Path)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--expected-version-code", type=int,
+                        help="Tagged builds use a timestamp code; trials use pubspec.yaml")
     args = parser.parse_args()
     data = args.apk.read_bytes()
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -441,6 +452,10 @@ def main():
     if match is None:
         raise RuntimeError("Invalid app version in pubspec.yaml")
     expected_name, expected_code = match.group(1), match.group(2)
+    if args.expected_version_code is not None:
+        if args.expected_version_code <= 0:
+            parser.error("--expected-version-code must be positive")
+        expected_code = str(args.expected_version_code)
     result = {
         "schema": "moss.android_trial.audit.v1",
         "apk_sha256": hashlib.sha256(data).hexdigest(),
@@ -483,6 +498,15 @@ def main():
             result["mnn_dynamic_dependencies_absent"] = True
             if "lib/arm64-v8a/libapp.so" not in names:
                 raise AssertionError("Missing Flutter application library")
+            tiny_runtime = "lib/arm64-v8a/libtinyasr.so"
+            if tiny_runtime not in names:
+                raise AssertionError("Missing TinyASR native runtime")
+            tiny_native = archive.read(tiny_runtime)
+            for symbol in (b"tinyasr_version", b"tinyasr_load_file", b"tinyasr_file_new",
+                           b"tinyasr_file_push", b"tinyasr_file_next", b"tinyasr_file_free"):
+                if symbol not in tiny_native:
+                    raise AssertionError("Missing TinyASR C API export: %r" % symbol)
+            result["tinyasr_runtime_present"] = True
             dex = b"".join(archive.read(n) for n in names if re.fullmatch(r"classes\d*\.dex", n))
             result["plugin_classes"] = {}
             for name in PLUGINS:
@@ -504,6 +528,8 @@ def main():
             # These are package-structure facts, not evidence that a public site yielded a video.
             result["video_download_bridge_present"] = True
             app = archive.read("lib/arm64-v8a/libapp.so")
+            if b"TinyASR" not in app and "TinyASR".encode("utf-16-le") not in app:
+                raise AssertionError("Missing TinyASR UI text")
             for value in (expected_name, "轻语", "测试轻语连接", "下载视频",
                           "用当前草稿继续修改", "只使用当前可见文字片段，不是完整 SOUL 历史。"):
                 if value.encode("utf-16-le") not in app:
@@ -512,6 +538,12 @@ def main():
             if mnn_assets:
                 raise AssertionError("MNN vendor assets must be absent: %r" % mnn_assets)
             result["mnn_vendor_assets_absent"] = True
+            for leaf in ("tinyasr-LICENSE.txt", "tinyasr-NOTICE.txt"):
+                if "assets/flutter_assets/assets/voice/" + leaf not in names:
+                    raise AssertionError("Missing TinyASR license/attribution: " + leaf)
+            asr_weights = [n for n in names if n.lower().endswith((".tzf", ".tzf.gz"))]
+            if asr_weights:
+                raise AssertionError("TinyASR weights must be downloaded, not bundled: %r" % asr_weights)
             weights = [n for n in names if n.lower().endswith((".gguf", ".mnn.weight"))]
             if weights:
                 raise AssertionError("Bundled chat weights were not expected: %r" % weights)

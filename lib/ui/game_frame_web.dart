@@ -18,7 +18,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-import '../companion/game.dart';
+import '../companion/generated_game_document.dart';
 import '../companion/shot_bridge.dart';
 
 class GameFrame extends StatefulWidget {
@@ -70,8 +70,8 @@ class _GameFrameState extends State<GameFrame> {
       final Object? raw = e.data;
       if (raw is! String) return;
       try {
-        final Map<String, dynamic> msg =
-            (jsonDecode(raw) as Map).cast<String, dynamic>();
+        final Map<String, dynamic> msg = (jsonDecode(raw) as Map)
+            .cast<String, dynamic>();
         if (msg['moss'] == 'shot') {
           ShotBridge.deliver((msg['data'] ?? '').toString());
         }
@@ -90,10 +90,16 @@ class _GameFrameState extends State<GameFrame> {
 
   void _apply(html.IFrameElement el) {
     final String? src = _srcUrl;
+    el.setAttribute(
+      'sandbox',
+      src == null
+          ? 'allow-scripts allow-pointer-lock'
+          : 'allow-scripts allow-pointer-lock allow-popups',
+    );
     if (src != null) {
       el.src = src;
     } else {
-      el.srcdoc = Game.defaultStyle + widget.html + kShotScript;
+      el.srcdoc = generatedGameDocument(widget.html);
     }
   }
 
@@ -121,7 +127,10 @@ class _GameFrameState extends State<GameFrame> {
         // fullscreen：内置的射击游戏有个全屏键，不给权限点下去没反应
         ..setAttribute('allow', 'autoplay; fullscreen; gamepad; pointer-lock')
         ..setAttribute('allowfullscreen', 'true')
-        ..setAttribute('sandbox', 'allow-scripts allow-pointer-lock allow-popups');
+        ..setAttribute(
+          'sandbox',
+          'allow-scripts allow-pointer-lock allow-popups',
+        );
       _apply(el);
       _lastFrame = el;
       _bind(el);

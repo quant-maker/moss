@@ -55,6 +55,20 @@ jobs:
           # No MNN headers, runtime DSOs, application-owned CMake target or vendor clone is prepared.
           ls "$SDK/ndk" 2>/dev/null || echo "no ndk preinstalled"
 
+      - name: Prepare Rust for TinyASR
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Build native TinyASR INT4 runtime
+        run: python3 tools/build_tinyasr.py --android
+
+      - name: Test APK audit resource parsing
+        run: python3 -m unittest tools.test_verify_android_trial
+
+      - name: Analyze source
+        run: flutter analyze --no-pub
+
       - name: Test source
         run: flutter test --no-pub --concurrency=2
 
@@ -78,7 +92,9 @@ jobs:
             fi
             args=("${args[@]}" "--build-name=${version%%+*}" "--build-number=${version##*+}")
           else
-            args=("${args[@]}" "--build-number=$(date +%y%m%d%H)")
+            release_code="$(date +%y%m%d%H)"
+            echo "MOSS_ANDROID_BUILD_NUMBER=$release_code" >> "$GITHUB_ENV"
+            args=("${args[@]}" "--build-number=$release_code")
           fi
           ok=0
           for attempt in 1 2 3; do
@@ -116,6 +132,22 @@ jobs:
           for apk in out/*.apk; do
             [ -f "$apk" ] || continue
             python3 tools/verify_android_trial.py "$apk" --report out/trial-audit.json
+            count=$((count + 1))
+          done
+          [ "$count" -eq 1 ]
+
+      - name: Verify the actual release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          MOSS_SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          set -e
+          count=0
+          for apk in out/*.apk; do
+            [ -f "$apk" ] || continue
+            python3 tools/verify_android_trial.py "$apk" \
+              --expected-version-code "$MOSS_ANDROID_BUILD_NUMBER" \
+              --report "$RUNNER_TEMP/moss-release-apk-audit.json"
             count=$((count + 1))
           done
           [ "$count" -eq 1 ]
@@ -255,6 +287,12 @@ jobs:
             echo "key injected"
           fi
 
+      - name: Prepare Rust for TinyASR
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build macOS TinyASR runtime
+        run: python3 tools/build_tinyasr.py
+
       - name: Build macOS app
         run: |
           set -o pipefail
@@ -265,6 +303,11 @@ jobs:
             done
             exit 1
           fi
+
+      - name: Bundle TinyASR runtime and refresh ad-hoc signature
+        run: |
+          cp native/tinyasr/target/release/libtinyasr.dylib build/macos/Build/Products/Release/moss.app/Contents/Frameworks/
+          codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements build/macos/Build/Products/Release/moss.app
 
       - name: Package .app
         run: |
@@ -328,7 +371,14 @@ jobs:
             assets/models/realesr-general-x4v3.onnx
           generate_release_notes: true
           body: |
-            ## 苔藓 Moss ${{ github.ref_name }}
+            ## Moss ${{ github.ref_name }}
+
+            - 新增「更多 → 自己的事」：持续项目、下一步、带理由的观点和有缘由的心情留在本机。
+            - 主动开口开启且 App 存活时，空闲机会可继续制作本机小作品；增加第一笔收入目标和手工账本。
+            - 本机识别默认切换 TinyASR 中文 INT4，下载约 39 MB，后台复用；移除 Dolphin 下载与推理，SenseVoice 仍可选。
+            - 去除人为等字和气泡延迟，修复通话只收到多段回复第一段的问题。
+
+            收入账目由用户手工填写，未接自动销售或收款。语音仍按停顿切段，TinyASR 不在 Web 上运行。
 
             | 平台 | 文件 | 说明 |
             |---|---|---|

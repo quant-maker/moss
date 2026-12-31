@@ -56,3 +56,6 @@ android/mnn-android/
 android/mnn-runtime.zip
 android/mnn-headers.zip
 
+
+# TinyASR libraries are built in CI from vendored source.
+android/app/src/main/jniLibs/**/*.so

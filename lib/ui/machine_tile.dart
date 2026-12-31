@@ -9,6 +9,8 @@ import '../diag/model_fix_web.dart'
 import '../diag/machine_webview_web.dart'
     if (dart.library.io) '../diag/machine_webview_io.dart';
 import '../settings/store_health.dart';
+import '../voice/local_asr_web.dart'
+    if (dart.library.io) '../voice/local_asr_io.dart';
 import '../ui/tokens.dart';
 
 /// 「这台机器能干什么」：点一下，把十几项真测一遍。
@@ -51,6 +53,7 @@ class _MachineTileState extends State<MachineTile> {
       // native 库：语音、超分、本机模型全靠它们。
       for (final ({String label, String lib}) l
           in const <({String label, String lib})>[
+            (label: 'TinyASR 识别库', lib: 'libtinyasr.so'),
             (label: '语音库（sherpa）', lib: 'libsherpa-onnx-c-api.so'),
             (label: 'onnx 运行时', lib: 'libonnxruntime.so'),
           ]) {
@@ -89,15 +92,21 @@ class _MachineTileState extends State<MachineTile> {
       // 0.82 起 App 内没有文字推理 DSO；语音与超分运行时仍单独检测。
 
       items.add(await probeWebView());
+      if (modelFixSupported) {
+        final asr = await LocalAsrImpl.create();
+        final ready = await asr.ready;
+        items.add(
+          ProbeItem(
+            '离线识别·TinyASR',
+            ready,
+            ready ? '中文模型与人声检测文件完整' : '未下载或模型文件不完整',
+            fix: 'asr_tinyasr',
+          ),
+        );
+      }
       // 原生库检查合格，不等于模型已生成。模型文件及权限各自检查。
       for (final ({String label, String sub, String file, String fix}) m
           in const <({String label, String sub, String file, String fix})>[
-            (
-              label: '离线识别·Dolphin',
-              sub: 'asr_dolphin',
-              file: 'model.int8.onnx',
-              fix: 'asr_dolphin',
-            ),
             (
               label: '离线识别·SenseVoice',
               sub: 'asr_sensevoice',

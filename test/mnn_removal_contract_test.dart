@@ -68,7 +68,7 @@ void main() {
       expect(workflow, isNot(contains('assets/vendor/mnn/LICENSE')));
       final String pubspec = File('pubspec.yaml').readAsStringSync();
       expect(pubspec, isNot(contains('assets/vendor/mnn/')));
-      expect(pubspec, contains('version: 0.82.0+820'));
+      expect(pubspec, contains('version: 0.83.0+830'));
 
       final String verify = File(
         'tools/verify_android_trial.py',

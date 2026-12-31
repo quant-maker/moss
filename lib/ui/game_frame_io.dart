@@ -9,7 +9,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../companion/game.dart';
+import '../companion/generated_game_document.dart';
 import '../companion/shot_bridge.dart';
 
 class GameFrame extends StatefulWidget {
@@ -39,6 +39,10 @@ class _GameFrameState extends State<GameFrame> {
         ..setBackgroundColor(const Color(0xFF0B1114))
         ..setNavigationDelegate(
           NavigationDelegate(
+            onNavigationRequest: (request) =>
+                widget.url != null || request.url == 'about:blank'
+                ? NavigationDecision.navigate
+                : NavigationDecision.prevent,
             onWebResourceError: (WebResourceError e) {
               if (!mounted) return;
               setState(() => _error = '${e.description}（${e.errorCode}）');
@@ -49,8 +53,9 @@ class _GameFrameState extends State<GameFrame> {
       // 截图：直接调页面里注入的 __mossShot()，拿回来是 dataURL 字符串。
       ShotBridge.registerShooter(() async {
         try {
-          final Object r = await _controller!
-              .runJavaScriptReturningResult('window.__mossShot ? __mossShot() : ""');
+          final Object r = await _controller!.runJavaScriptReturningResult(
+            'window.__mossShot ? __mossShot() : ""',
+          );
           ShotBridge.deliver(r.toString());
         } catch (_) {
           ShotBridge.fail();
@@ -75,18 +80,16 @@ class _GameFrameState extends State<GameFrame> {
       c.loadFlutterAsset(asset);
       return;
     }
-    c.loadHtmlString(Game.defaultStyle + widget.html + kShotScript);
+    c.loadHtmlString(generatedGameDocument(widget.html));
   }
 
   @override
   Widget build(BuildContext context) {
     final WebViewController? c = _controller;
     final String? error = _error;
-    if (c == null || (error != null && widget.url == null && widget.html.isEmpty)) {
-      return _GameFrameError(
-        reason: error ?? '不知道怎么打开这个页面',
-        asset: widget.url,
-      );
+    if (c == null ||
+        (error != null && widget.url == null && widget.html.isEmpty)) {
+      return _GameFrameError(reason: error ?? '不知道怎么打开这个页面', asset: widget.url);
     }
     return Stack(
       children: <Widget>[

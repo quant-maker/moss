@@ -18,6 +18,7 @@ const List<({String name, String label})> _files = <({String name, String label}
   (name: 'sessions/index.json', label: '历史会话列表'),
   (name: 'games/index.json', label: '他的作品目录'),
   (name: 'settings.json', label: '设置'),
+  (name: 'kv/moss.self.v1.json', label: 'Moss 自己的事与手工收入账目'),
   (name: 'moss_memory.sqlite', label: '记忆库'),
 ];
 

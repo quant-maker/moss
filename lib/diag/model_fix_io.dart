@@ -13,14 +13,14 @@ import '../voice/tts_engine.dart' show kTtsModelKokoro;
 /// 手机上能下；浏览器上不能。
 const bool modelFixSupported = true;
 
-/// 按种类把模型下下来（`asr_dolphin` / `asr_sensevoice` / `tts_kokoro` / `upscale`）。
+/// 按种类把模型下下来（`asr_tinyasr` / `asr_sensevoice` / `tts_kokoro` / `upscale`）。
 Future<void> downloadModel(
   String kind, {
   void Function(double progress)? onProgress,
 }) async {
   switch (kind) {
-    case 'asr_dolphin':
-      final asr = await LocalAsrImpl.create(kind: 'dolphin');
+    case 'asr_tinyasr':
+      final asr = await LocalAsrImpl.create(kind: 'tinyasr');
       await asr.download(onProgress: onProgress);
     case 'asr_sensevoice':
       final asr = await LocalAsrImpl.create(kind: 'sensevoice');

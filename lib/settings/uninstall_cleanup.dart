@@ -10,7 +10,8 @@ import 'uninstall_cleanup_web.dart'
 
 const List<ModelCleanupKind> kModelCleanupKinds = <ModelCleanupKind>[
   ModelCleanupKind('llm_qwen_06', '旧版 MNN 文字模型残留（仅清理）'),
-  ModelCleanupKind('asr_dolphin', 'Dolphin 本机识别'),
+  ModelCleanupKind('asr_tinyasr', 'TinyASR 本机识别'),
+  ModelCleanupKind('asr_dolphin', '旧版 Dolphin 残留（仅清理）'),
   ModelCleanupKind('asr_sensevoice', 'SenseVoice 本机识别'),
   ModelCleanupKind('tts_kokoro', 'Kokoro 本机朗读'),
   ModelCleanupKind('upscale', 'Real-ESRGAN 超分模型'),

@@ -830,3 +830,14 @@ Key **按厂商分开记**，账本是 `lib/settings/endpoint_memory.dart`（`Se
   `git push` 返回 exit code 1 但打印 `HEAD -> main` 就是成功（stderr 的锅）。
 - 大文件改动用脚本做（行区间替换），改完**立刻回读拼接处**：
   `main.dart` 里括号层级错一层，`analyze` 会报出二十行外的假错误。
+
+
+### TinyASR 与自己的事（0.83.0）
+
+- 默认本机 ASR 为 `tinyasr`（官方原生 INT4 / C API v10），旧 `dolphin` 只迁移成 TinyASR；Dolphin 的下载与推理不保留，旧目录仅供主人手动清理。SenseVoice 仍可选。
+- `native/tinyasr/vendor` 是原始上游源码快照，字节校验见 SHA256SUMS.json，不能编造未核实的 commit。外层 Cargo 只加 cdylib 构建；Android 仍只走 GitHub Actions，`tools/build_tinyasr.py --android` 在非 CI 拒绝执行。改 C API 必须对应版本与 FFI 签名。
+- TinyASR 固定模型 revision、下载与解压大小、两层 SHA-256 都在 `lib/voice/asr_models.dart`。只有两份模型校验成功并提交 installed.json 才就绪；断流、错误文件不得亮已下载。识别运行在持久 Dart isolate，每次请求串行、闲置两分钟释放。仍是整段 WAV，不声称已接实时流式/句尾检测；Web 原识别路径保持。
+- `SelfJournal` (`moss.self.v1` / KvStore) 与主人记忆分开：自己的项目、下一步、观点及依据、表达性心情、应用真实回执、主人手填收入。模型 `self_reflect` 不可写收入、回执、主人档案；暂停后不可更新。没有运行的时段不补造经历，沉默或失败也记空闲机会冷却。
+- 空闲项目与主动开口共用运行机会和串行忙碌状态，不并发另开 agent；至少 30 分钟一次，只暴露并在执行层允许 self_reflect/list_games/read_game/make_game。只读写本机作品，不获得电脑、摄像头、通知、发布、收付款、交易或主人记忆的隐式授权。
+- 「更多 → 自己的事」可以查看、改计划、暂停、清空及手工记收入；手工收入不是银行验证。新数据位置已加 localStoreHealth。心情超过六小时不作为当前状态注入。
+- 普通 HTTP JSON completion 与 SSE 都解析真实 tool_calls；拆分消息仍返回整段 reply 给通话/TTS，不再人为限字速或按字数延迟发后续气泡。新增回归覆盖整体回复、非流式工具回路、持久化、空闲工具限制和旧 Dolphin 迁移。
