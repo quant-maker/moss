@@ -181,7 +181,9 @@ jobs:
     name: macOS App
     # 主人要求手动试用只走手机；正式 tag 的其他平台/发布流程不变。
     if: github.event_name != 'workflow_dispatch'
-    runs-on: macos-latest
+    # macos-latest is ARM64 and can exhaust hosted capacity. The Intel image
+    # builds a universal app/runtime without waiting for scarce ARM64 runners.
+    runs-on: macos-15-intel
     # Experimental: the Xcode toolchain on runners is still being sorted out,
     # so a macOS failure must not block the Android/Web release.
     continue-on-error: true
@@ -289,9 +291,11 @@ jobs:
 
       - name: Prepare Rust for TinyASR
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
 
       - name: Build macOS TinyASR runtime
-        run: python3 tools/build_tinyasr.py
+        run: python3 tools/build_tinyasr.py --macos-universal
 
       - name: Build macOS app
         run: |
@@ -383,7 +387,7 @@ jobs:
             | 平台 | 文件 | 说明 |
             |---|---|---|
             | Android | `moss-${{ github.ref_name }}-arm64-v8a.apk` | 现代手机，直接安装 |
-            | macOS | `moss-macos.zip` | 解压后拖进「应用程序」；未签名，首次需右键 → 打开 |
+            | macOS | `moss-macos.zip` | Intel / Apple Silicon；解压后拖进「应用程序」，首次需右键 → 打开 |
             | Web | `moss-web-${{ github.ref_name }}.zip` | 解压后用任意静态服务器托管，配合 `server/server.mjs` 使用 |
 
             模型（运行时下载，不在安装包里）：`realesr-general-x4v3.onnx`（超分用）

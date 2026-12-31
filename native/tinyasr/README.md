@@ -13,6 +13,8 @@ patching the upstream manifest or adding dependencies. `cargo build --release
 --offline --manifest-path native/tinyasr/Cargo.toml` builds a desktop runtime.
 Android builds are performed **only by GitHub Actions**, using the NDK linker
 for `aarch64-linux-android`. No model is built into the APK.
+The macOS CI uses `--macos-universal` to compile both Apple architectures and
+combine them with `lipo`; it can run on an Intel hosted runner.
 
 Moss uses `tinyasr_load_file` and the full-context file API in a dedicated Dart
 isolate, reusing loaded weights between utterances. This change does not yet

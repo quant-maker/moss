@@ -13,7 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--android", action="store_true")
+    parser.add_argument("--macos-universal", action="store_true")
     args = parser.parse_args()
+    if args.android and args.macos_universal:
+        parser.error("Choose one build platform")
     source = ROOT / "native/tinyasr"
     hashes = json.loads((source / "vendor/SHA256SUMS.json").read_text())
     for name, expected in hashes.items():
@@ -23,6 +26,18 @@ def main():
     env = os.environ.copy()
     command = ["cargo", "build", "--release", "--locked", "--offline",
                "--manifest-path", str(source / "Cargo.toml")]
+    if args.macos_universal:
+        if os.uname().sysname != "Darwin":
+            raise RuntimeError("Universal macOS build requires a macOS host")
+        targets = ("x86_64-apple-darwin", "aarch64-apple-darwin")
+        for target in targets:
+            subprocess.run(command + ["--target", target], cwd=str(ROOT), env=env, check=True)
+        destination = source / "target/release/libtinyasr.dylib"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["lipo", "-create"] + [str(source / "target" / target / "release/libtinyasr.dylib")
+                        for target in targets] + ["-output", str(destination)], check=True)
+        subprocess.run(["lipo", "-verify_arch", "x86_64", "arm64", str(destination)], check=True)
+        return
     if args.android:
         if env.get("GITHUB_ACTIONS") != "true":
             raise RuntimeError("Android native builds are allowed only in GitHub Actions")
